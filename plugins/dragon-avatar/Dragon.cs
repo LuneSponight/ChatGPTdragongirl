@@ -14,7 +14,7 @@ public class Dragon:Form{
  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Box r);
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int n); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); struct Box{public int l,t,r,b;}
- static string[] labels="倾听 愧疚 关怀 急切 思考 开心 困惑 坚定 害羞".Split(' ');
+ static string[] labels="倾听 愧疚 关怀 急切 思考 开心 困惑 坚定 害羞 工作".Split(' ');
  // Score distinct cues, not repetitions. Ignore code and explicit negation.
  static readonly string[] cues={
  "",
@@ -94,7 +94,7 @@ public class Dragon:Form{
  if(!System.Threading.Mutex.TryOpenExisting(instanceName,out m))return false;
  m.Dispose();return true;
  }
- const string instanceName="Local\\DragonAvatarCodexV111";
+ const string instanceName="Local\\DragonAvatarCodexV1122";
  static string TurnKey(object value){
  if(value==null||string.IsNullOrEmpty(value.ToString()))return "-";
  using(var sha=System.Security.Cryptography.SHA256.Create())
@@ -159,7 +159,7 @@ public class Dragon:Form{
   if(method=="initialize"){
    string v=Get(p,"protocolVersion");
    if(v!="2025-11-25"&&v!="2025-06-18"&&v!="2025-03-26"&&v!="2024-11-05")v="2025-11-25";
-   return new{protocolVersion=v,capabilities=new{tools=new{}},serverInfo=new{name="dragon-avatar",version="1.11.0"}};
+   return new{protocolVersion=v,capabilities=new{tools=new{}},serverInfo=new{name="dragon-avatar",version="1.12.2"}};
   }
   if(method=="ping")return new Map();
   if(method=="tools/list")return new{tools=new[]{new{
@@ -192,10 +192,37 @@ public class Dragon:Form{
  }
 
  public static void React(string json){Locked(delegate{ReactCore(json);});}
+ static readonly string toolsPath=Path.Combine(data,"active-tools.txt");
+ static string[] ActiveCalls(string key){
+  try{
+   if(DateTime.UtcNow-File.GetLastWriteTimeUtc(toolsPath)>TimeSpan.FromMinutes(30))return new string[0];
+   string[] lines=File.ReadAllLines(toolsPath);
+   if(lines.Length>1&&lines[0]==key)return lines;
+  }catch(IOException){}catch(UnauthorizedAccessException){}
+  return new string[0];
+ }
+ static void ToolEvent(Map obj,bool start){
+  string name=Get(obj,"tool_name")??"";
+  if(name.EndsWith("set_dragon_emotion",StringComparison.OrdinalIgnoreCase))return;
+  string[] state=ReadMood();
+  string key=TurnKey(Get(obj,"turn_id"));
+  if(state.Length<2||state[0]!="busy"||(key!="-"&&state[1]!="-"&&state[1]!=key))return;
+  var lines=new System.Collections.Generic.List<string>(ActiveCalls(state[1]));
+  if(lines.Count==0)lines.Add(state[1]);
+  string id=TurnKey(Get(obj,"tool_use_id")??Get(obj,"call_id")??name);
+  int j=lines.IndexOf(id,1);
+  if(start&&j<0)lines.Add(id);
+  else if(!start&&j>=0)lines.RemoveAt(j);
+  else return;
+  if(lines.Count==1)File.Delete(toolsPath);
+  else File.WriteAllLines(toolsPath,lines);
+ }
+ bool working;
  static void ReactCore(string json){
  if(!IsEnabled())return;
  var obj=new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=16777216}.Deserialize<System.Collections.Generic.Dictionary<string,object>>(json);
  string ev=(string)obj["hook_event_name"];
+ if(ev=="PreToolUse"||ev=="PostToolUse"){ToolEvent(obj,ev=="PreToolUse");return;}
  if(ev=="SessionStart"&&!HasInstance())ClearBusy();
  if(ev!="SessionStart"&&ev!="UserPromptSubmit"&&ev!="Stop"&&ev!="Interrupt")return;
  if(ev!="SessionStart"){
@@ -205,11 +232,13 @@ public class Dragon:Form{
  string key=TurnKey(turn);
  Directory.CreateDirectory(data);
  if(start){
+ if(File.Exists(toolsPath))File.Delete(toolsPath);
  int face=RequestedFace(value as string);
  File.WriteAllText(statePath,"busy|"+key+"|"+(face>=0?"!"+face:FinishedMood(value as string??"").ToString()));
  }else{
  string[] prior=ReadMood();
  if(prior.Length>=2&&prior[0]=="busy"&&prior[1]!="-"&&key!="-"&&prior[1]!=key)return;
+ if(File.Exists(toolsPath))File.Delete(toolsPath);
  int m=0;bool selected=false;
  if(ev=="Stop"){
  if(prior[0]=="busy"&&prior.Length==4&&prior[1]==key&&ModelEnabled()&&TryChoice(prior,out m)){
@@ -229,7 +258,7 @@ public class Dragon:Form{
  if(Environment.GetEnvironmentVariable("DRAGON_TEST")!="1"&&!HasInstance()&&IsEnabled())
  Process.Start(new ProcessStartInfo(Path.Combine(root,"Dragon.exe"),"show"){UseShellExecute=true,WorkingDirectory=root});
  }
- Image[] faces=new Image[9];
+ Image[] faces=new Image[10];
  Random rand=new Random();Timer blink=new Timer{Interval=3300};bool closed;
  DateTime previewEnds;
  // Read UI Automation from one validated foreground window, on a worker thread.
@@ -349,7 +378,7 @@ public class Dragon:Form{
  int quiet;
  bool fromRequest,fromAction;
  bool fromModel;
- string SourceLabel(){return view==ReplyView.Waiting||fromAction?"等你操作":fromRequest?"指定表情":fromModel?"模型选择":!listening?(eventSeen?"自动识别":"等待事件"):view==ReplyView.Thinking?"生成中":view>=0?"已读回复":view==ReplyView.Idle?"等待回复":eventSeen?"自动识别":"等待界面";}
+ string SourceLabel(){return view==ReplyView.Waiting||fromAction?"等你操作":working?"工具运行中":fromRequest?"指定表情":fromModel?"模型选择":!listening?(eventSeen?"自动识别":"等待事件"):view==ReplyView.Thinking?"生成中":view>=0?"已读回复":view==ReplyView.Idle?"等待回复":eventSeen?"自动识别":"等待界面";}
  void PauseView(){
   if(watched!=IntPtr.Zero){watched=IntPtr.Zero;viewEpoch++;}
   view=ReplyView.Missing;quiet=0;nextScan=DateTime.MinValue;
@@ -379,6 +408,7 @@ public class Dragon:Form{
  void RefreshMood(){
  string[] state=ReadMood();
  busy=view==ReplyView.Thinking||(state[0]=="busy"&&DateTime.UtcNow-File.GetLastWriteTimeUtc(statePath)<TimeSpan.FromHours(3));
+ working=busy&&state.Length>=2&&state[0]=="busy"&&ActiveCalls(state[1]).Length>1;
  int pick=0;
  bool oldModel=fromModel;
  bool fresh=!busy&&state.Length==2&&DateTime.UtcNow-File.GetLastWriteTimeUtc(statePath)<TimeSpan.FromSeconds(20);
@@ -392,6 +422,7 @@ public class Dragon:Form{
  if(popup.Visible&&(before!=eventSeen||wasPreview!=(manual>=0)))picker.Invalidate();
  int i;
  if(view==ReplyView.Waiting)i=6;
+ else if(working)i=9;
  else if(busy)i=4;
  else if(manual>=0)i=manual;
  else if(fromRequest||fromModel)i=pick;
@@ -400,11 +431,11 @@ public class Dragon:Form{
  else if(state.Length==2)i=0;
  else if(!int.TryParse(state[0],out i)||i<0||i>=9||i==4||DateTime.UtcNow-File.GetLastWriteTimeUtc(statePath)>TimeSpan.FromSeconds(20))i=0;
  if(i!=mood){mood=i;Render();if(popup.Visible)picker.Invalidate();}
- string title="白龙 · "+(busy?"生成中":manual>=0?"预览":SourceLabel())+" · "+labels[i];
+ string title="白龙 · "+(view==ReplyView.Waiting?"等你操作":working?"工具运行中":busy?"生成中":manual>=0?"预览":SourceLabel())+" · "+labels[i];
  if(tray.Text!=title)tray.Text=title;
  }
  NotifyIcon tray=new NotifyIcon();
- Timer timer=new Timer{Interval=300};
+ Timer timer=new Timer{Interval=125};
  bool active;
  DateTime lastWrite=DateTime.MinValue;
  int offTicks;
@@ -566,20 +597,50 @@ public class Dragon:Form{
  void ResetPosition(){placed=false;SavePosition();Pin();}
  protected override bool ShowWithoutActivation{get{return true;}}
  protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08080000;return p;}}
+ readonly Bitmap[,] blinkFrames=new Bitmap[10,11];
+ int lid;
+ readonly Stopwatch blinkTime=new Stopwatch();
+ static readonly int[] eyeTop={143,0,140,120,115,0,121,144,145,130};
+ void LoadFaces(){
+  for(int i=0;i<faces.Length;i++){
+   faces[i]=Image.FromFile(Path.Combine(root,"face"+i+".png"));
+   if(i==1||i==5)continue;
+   using(var sheet=new Bitmap(Path.Combine(root,"lid"+i+".png"))){
+    blinkFrames[i,10]=new Bitmap(Path.Combine(root,"closed"+i+".png"));
+    for(int j=1;j<=9;j++){
+     var b=blinkFrames[i,j]=(Bitmap)faces[i].Clone();
+     using(var g=Graphics.FromImage(b)){
+      g.CompositingMode=CompositingMode.SourceCopy;
+      g.InterpolationMode=InterpolationMode.NearestNeighbor;
+      g.PixelOffsetMode=PixelOffsetMode.Half;
+      g.DrawImage(sheet,new Rectangle(60,eyeTop[i],200,110),0,110*(j-1),200,110,GraphicsUnit.Pixel);
+     }
+    }
+   }
+  }
+ }
  void DrawFace(Graphics g,int i,int d){
- g.InterpolationMode=InterpolationMode.HighQualityBicubic;
- g.DrawImage(faces[i],0,0,d,d);
- if(!closed||i==1||i==5)return;
- int[,] eyes={{126,204,199,184},{0,0,0,0},{120,207,190,184},{121,189,199,179},{113,165,190,173},{0,0,0,0},{133,197,210,161},{115,211,189,195},{116,227,192,211}};
- var state=g.Save();g.ScaleTransform(d/320f,d/320f);g.SmoothingMode=SmoothingMode.AntiAlias;
- for(int k=0;k<4;k+=2){
- var temp=g.Save();g.TranslateTransform(eyes[i,k],eyes[i,k+1]);g.RotateTransform(i==6?-24:i==4?6:-13);
- float h=i==8?11:18;
- using(var b=new LinearGradientBrush(new PointF(0,-h-1),new PointF(0,h+1),Color.FromArgb(241,214,221),Color.FromArgb(255,241,240)))
- g.FillEllipse(b,-23,-h,46,2*h);
- using(var p=new Pen(Color.FromArgb(79,43,67),4))g.DrawBezier(p,-23,0,-12,11,12,11,23,0);
- g.Restore(temp);}
- g.Restore(state);
+  g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+  Image sprite=(Image)blinkFrames[i,closed?lid:0]??faces[i];
+  g.DrawImage(sprite,new Rectangle(0,0,d,d),0,0,320,320,GraphicsUnit.Pixel);
+ }
+ void StartBlink(){
+  blink.Stop();closed=true;lid=1;blinkTime.Restart();blink.Interval=15;blink.Start();
+  if(Visible)Render();
+ }
+ void BlinkTick(object sender,EventArgs e){
+  if(!closed){StartBlink();return;}
+  double ms=blinkTime.Elapsed.TotalMilliseconds;
+  if(ms>=285){
+   blinkTime.Reset();closed=false;lid=0;blink.Interval=rand.Next(2900,6300);
+  }else{
+   double phase=ms<115?ms/115:ms<155?1:(285-ms)/130;
+   int next=(int)Math.Round(phase*phase*(3-2*phase)*10);
+   if(ms<115&&next<1)next=1;
+   if(next==lid)return;
+   lid=next;
+  }
+  if(Visible)Render();
  }
  [DllImport("user32.dll",SetLastError=true)] static extern bool UpdateLayeredWindow(IntPtr hwnd,IntPtr dst,ref Point loc,ref Size size,IntPtr src,ref Point origin,int key,ref Blend blend,int flags);
  [StructLayout(LayoutKind.Sequential,Pack=1)] struct Blend{public byte op,flags,alpha,format;}
@@ -599,7 +660,7 @@ public class Dragon:Form{
  bool tapped;
  Timer feedback=new Timer{Interval=460};
  void Tap(){
- tapped=true;feedback.Stop();feedback.Start();closed=true;blink.Stop();blink.Interval=155;blink.Start();Render();
+ tapped=true;feedback.Stop();feedback.Start();StartBlink();
  }
  sealed class Picker:Control{
  readonly Dragon owner;
@@ -607,8 +668,8 @@ public class Dragon:Form{
  int hot=-1;
  static readonly Color ink=Color.FromArgb(55,45,80),violet=Color.FromArgb(109,78,166);
  public Picker(Dragon w){
- owner=w;scale=Math.Min(w.normal/108f,Math.Min(Screen.PrimaryScreen.WorkingArea.Height/358f,Screen.PrimaryScreen.WorkingArea.Width/250f));
- Size=new Size((int)Math.Ceiling(232*scale),(int)Math.Ceiling(326*scale));
+ owner=w;scale=Math.Min(w.normal/108f,Math.Min(Screen.PrimaryScreen.WorkingArea.Height/285f,Screen.PrimaryScreen.WorkingArea.Width/394f));
+ Size=new Size((int)Math.Ceiling(376*scale),(int)Math.Ceiling(253*scale));
  BackColor=Color.FromArgb(252,251,255);Margin=Padding.Empty;DoubleBuffered=true;TabStop=true;
  AccessibleName="龙娘表情与布局";
  }
@@ -618,9 +679,9 @@ public class Dragon:Form{
  p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);p.AddArc(r.Left,r.Bottom-d,d,d,90,90);p.CloseFigure();return p;
  }
  static RectangleF BoxAt(int id){
- if(id==9)return new RectangleF(132,11,86,27);
- if(id>=10)return new RectangleF(10+(id-10)*108,278,104,36);
- return new RectangleF(10+72*(id%3),48+73*(id/3),68,69);
+ if(id==10)return new RectangleF(264,11,98,27);
+ if(id>=11)return new RectangleF(50+(id-11)*164,205,124,36);
+ return new RectangleF(10+72*(id%5),48+73*(id/5),68,69);
  }
  static void TextAt(Graphics g,string s,RectangleF box,float size,Color c,bool bold){
  using(var b=new SolidBrush(c))
@@ -636,16 +697,16 @@ public class Dragon:Form{
  g.InterpolationMode=InterpolationMode.HighQualityBicubic;
  g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
  g.ScaleTransform(scale,scale);
- using(var p=Round(new RectangleF(.5f,.5f,231,325),15))
+ using(var p=Round(new RectangleF(.5f,.5f,375,252),15))
  using(var pen=new Pen(Color.FromArgb(211,202,232),1))g.DrawPath(pen,p);
  TextAt(g,"表情",new RectangleF(14,10,38,28),15,ink,true);
  Star(g,61,24,3.5f,Color.FromArgb(169,147,214));
  var pale=Color.FromArgb(239,233,252);
- var auto=BoxAt(9);
+ var auto=BoxAt(10);
  bool on=owner.manual<0;
- Tile(g,auto,on?violet:hot==9?Color.FromArgb(224,214,250):pale,13);
+ Tile(g,auto,on?violet:hot==10?Color.FromArgb(224,214,250):pale,13);
  TextAt(g,!on?"回到自动":owner.SourceLabel(),auto,12,on?Color.White:violet,true);
- for(int i=0;i<9;i++){
+ for(int i=0;i<10;i++){
  var r=BoxAt(i);
  bool selected=owner.manual<0?i==owner.mood:i==owner.manual;
  if(selected||hot==i)Tile(g,r,selected?Color.FromArgb(231,222,252):pale,11);
@@ -655,19 +716,19 @@ public class Dragon:Form{
  using(var b=new SolidBrush(violet))g.FillEllipse(b,r.Right-19,r.Y+32,13,13);
  using(var pen=new Pen(Color.White,1.4f))g.DrawLines(pen,new PointF[]{new PointF(r.Right-16,r.Y+38),new PointF(r.Right-13.5f,r.Y+41),new PointF(r.Right-9,r.Y+36)});
  }}
- using(var pen=new Pen(Color.FromArgb(227,220,241)))g.DrawLine(pen,16,271,216,271);
- for(int i=10;i<12;i++){
+ using(var pen=new Pen(Color.FromArgb(227,220,241)))g.DrawLine(pen,16,198,360,198);
+ for(int i=11;i<13;i++){
  var r=BoxAt(i);if(hot==i)Tile(g,r,pale,10);
  float x=r.X+19,y=r.Y+18;
  using(var p=new Pen(violet,1.45f)){
  p.StartCap=p.EndCap=LineCap.Round;
- if(i==10){g.DrawArc(p,x-6,y-6,12,12,-145,300);g.DrawLines(p,new[]{new PointF(x-5,y-8),new PointF(x-5,y-3),new PointF(x,y-3)});}
+ if(i==11){g.DrawArc(p,x-6,y-6,12,12,-145,300);g.DrawLines(p,new[]{new PointF(x-5,y-8),new PointF(x-5,y-3),new PointF(x,y-3)});}
  else{g.DrawBezier(p,x-7,y,x-4,y-7,x+4,y-7,x+7,y);g.DrawBezier(p,x-7,y,x-4,y+7,x+4,y+7,x+7,y);g.DrawLine(p,x-6,y+6,x+6,y-6);}
  }
- TextAt(g,i==10?"重置布局":"暂时隐藏",new RectangleF(r.X+28,r.Y,68,r.Height),12,ink,false);
+ TextAt(g,i==11?"重置布局":"暂时隐藏",new RectangleF(r.X+28,r.Y,68,r.Height),12,ink,false);
  }}
  protected override void OnPaint(PaintEventArgs e){PaintMenu(e.Graphics);}
- int Hit(Point pt){for(int i=0;i<12;i++)if(BoxAt(i).Contains(pt.X/scale,pt.Y/scale))return i;return -1;}
+ int Hit(Point pt){for(int i=0;i<13;i++)if(BoxAt(i).Contains(pt.X/scale,pt.Y/scale))return i;return -1;}
  protected override void OnMouseMove(MouseEventArgs e){
  base.OnMouseMove(e);int h=Hit(e.Location);if(h!=hot){hot=h;Cursor=h<0?Cursors.Default:Cursors.Hand;Invalidate();}}
  protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hot=-1;Invalidate();}
@@ -682,7 +743,7 @@ public class Dragon:Form{
  AutoScaleMode=AutoScaleMode.None;StartPosition=FormStartPosition.Manual;
  Padding=Padding.Empty;BackColor=content.BackColor;ClientSize=content.Size;
  content.Dock=DockStyle.Fill;Controls.Add(content);
- using(var path=Picker.Round(new RectangleF(0,0,Width,Height),Width*15f/232))Region=new Region(path);
+ using(var path=Picker.Round(new RectangleF(0,0,Width,Height),Width*15f/376))Region=new Region(path);
  }
  public void TestDeactivate(){OnDeactivate(EventArgs.Empty);}
  public void TestEscape(){var msg=new Message();ProcessCmdKey(ref msg,Keys.Escape);}
@@ -700,11 +761,11 @@ public class Dragon:Form{
  RectangleF ButtonBox(){float u=diameter/108f;return new RectangleF(81*u,116*u,26*u,26*u);}
  bool OnButton(Point pt){return ButtonBox().Contains(pt.X-pad,pt.Y-pad);}
  void Choose(int id){
- if(id<0||id>11||!active)return;
+ if(id<0||id>12||!active)return;
  popup.Hide();
- if(id==10){ResetScale();ResetPosition();Tick(null,null);}
- else if(id==11)Toggle();
- else{manual=id==9?-1:id;previewEnds=DateTime.UtcNow.AddSeconds(5);RefreshMood();}
+ if(id==11){ResetScale();ResetPosition();Tick(null,null);}
+ else if(id==12)Toggle();
+ else{manual=id==10?-1:id;previewEnds=DateTime.UtcNow.AddSeconds(5);RefreshMood();}
  }
  void BuildMenu(){
  picker=new Picker(this);
@@ -830,9 +891,9 @@ public class Dragon:Form{
  RefreshMood();
  }
  void Tick(object sender,EventArgs args){
- SyncSwitch(++poll%15==0);
+ SyncSwitch(++poll%36==0);
  if(!active){
- if(++offTicks%20==0&&(!DesktopRunning()||!File.Exists(Path.Combine(root,"plugin.json"))))Application.Exit();
+ if(++offTicks%48==0&&(!DesktopRunning()||!File.Exists(Path.Combine(root,"plugin.json"))))Application.Exit();
  return;
  }
  Follow(GetForegroundWindow());
@@ -872,8 +933,9 @@ public class Dragon:Form{
  feedback.Tick+=(s,e)=>{feedback.Stop();tapped=false;Render();};
  tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Toggle();};
  tray.Icon=SystemIcons.Information;tray.Text="白龙 · 已启用";tray.Visible=false;
- for(int i=0;i<9;i++)faces[i]=Image.FromFile(Path.Combine(root,"face"+i+".png"));
- timer.Tick+=Tick;blink.Tick+=(s,e)=>{closed=!closed;blink.Interval=closed?145:rand.Next(2800,6200);if(Visible)Render();};
+ LoadFaces();
+ Disposed+=(sender,args)=>{blink.Dispose();timer.Dispose();feedback.Dispose();foreach(var f in faces)if(f!=null)f.Dispose();foreach(var f in blinkFrames)if(f!=null)f.Dispose();};
+ timer.Tick+=Tick;blink.Tick+=BlinkTick;
  }
  // Close only a verified previous installation's own Windows Forms windows on upgrade.
  delegate bool WindowVisitor(IntPtr hwnd,IntPtr arg);
@@ -886,7 +948,7 @@ public class Dragon:Form{
  try{
  if(p.Id==ownPid||p.SessionId!=Process.GetCurrentProcess().SessionId)continue;
  string exe=p.MainModule.FileName;
- if(!Array.Exists(new[]{"1.1.0","1.2.0","1.3.0","1.4.0","1.5.0","1.6.0","1.7.0","1.8.0","1.9.0","1.10.0"},v=>string.Equals(exe,Path.Combine(parent,v,"Dragon.exe"),StringComparison.OrdinalIgnoreCase)))continue;
+ if(!Array.Exists(new[]{"1.1.0","1.2.0","1.3.0","1.4.0","1.5.0","1.6.0","1.7.0","1.8.0","1.9.0","1.10.0","1.11.0","1.12.0","1.12.1"},v=>string.Equals(exe,Path.Combine(parent,v,"Dragon.exe"),StringComparison.OrdinalIgnoreCase)))continue;
  foreach(ProcessThread t in p.Threads)EnumThreadWindows(t.Id,(hwnd,arg)=>{
  var cls=new System.Text.StringBuilder(256);GetClassName(hwnd,cls,256);
  int pid;GetWindowThreadProcessId(hwnd,out pid);
@@ -950,14 +1012,14 @@ public class Dragon:Form{
  using(var snap=new Bitmap(w.popup.Width,w.popup.Height)){w.popup.DrawToBitmap(snap,w.popup.ClientRectangle);snap.Save("actual.png",ImageFormat.Png);}
  w.picker.TestClick(w.picker.Width/2,w.picker.Height-4);
  if(!w.popup.Visible||w.manual>=0)return 43;
- w.picker.TestClick(w.picker.Width*188/232,w.picker.Height*155/326);
+ w.picker.TestClick(w.picker.Width*44/376,w.picker.Height*155/253);
  if(w.manual!=5||w.popup.Visible)return 39;
  w.previewEnds=DateTime.UtcNow.AddSeconds(-1);w.RefreshMood();if(w.manual!=-1)return 44;
  w.OpenPicker();Application.DoEvents();w.popup.TestEscape();if(w.popup.Visible)return 45;
  w.OnMouseUp(new MouseEventArgs(MouseButtons.Right,1,55,55,0));Application.DoEvents();
  if(!w.popup.Visible)return 46;
  w.popup.TestDeactivate();if(w.popup.Visible)return 47;
- w.Choose(9);if(w.manual!=-1)return 40;
+ w.Choose(10);if(w.manual!=-1)return 40;
  w.view=ReplyView.Thinking;w.RefreshMood();if(w.mood!=4)return 65;
  w.view=5;w.RefreshMood();if(w.mood!=5)return 66;
  w.PauseView();
@@ -967,6 +1029,20 @@ public class Dragon:Form{
  w.closed=false;
  React("{\"hook_event_name\":\"UserPromptSubmit\",\"turn_id\":\"A\",\"prompt\":\"太棒了\"}");
  w.RefreshMood();if(!w.busy||w.mood!=4)return 32;
+ React("{\"hook_event_name\":\"PreToolUse\",\"turn_id\":\"A\",\"tool_use_id\":\"1\"}");
+ w.RefreshMood();if(w.mood!=9)return 91;
+ React("{\"hook_event_name\":\"PreToolUse\",\"turn_id\":\"A\",\"tool_use_id\":\"2\"}");
+ React("{\"hook_event_name\":\"PostToolUse\",\"turn_id\":\"A\",\"tool_use_id\":\"1\"}");
+ w.RefreshMood();if(w.mood!=9)return 92;
+ w.view=ReplyView.Waiting;w.RefreshMood();if(w.mood!=6)return 93;
+ w.view=ReplyView.Thinking;
+ React("{\"hook_event_name\":\"PostToolUse\",\"turn_id\":\"A\",\"tool_use_id\":\"2\"}");
+ w.RefreshMood();if(w.mood!=4)return 94;
+ React("{\"hook_event_name\":\"PreToolUse\",\"turn_id\":\"A\",\"tool_use_id\":\"3\",\"tool_name\":\"mcp__dragon__set_dragon_emotion\"}");
+ w.RefreshMood();if(w.mood!=4)return 95;
+ React("{\"hook_event_name\":\"PreToolUse\",\"turn_id\":\"B\",\"tool_use_id\":\"4\"}");
+ w.RefreshMood();if(w.mood!=4)return 96;
+ w.view=ReplyView.Missing;
  using(var a=w.Frame())a.Save("thinking.png",ImageFormat.Png);
  React("{\"hook_event_name\":\"Stop\",\"turn_id\":\"B\",\"last_assistant_message\":\"抱歉\"}");
  w.RefreshMood();if(w.mood!=4)return 33;
@@ -1001,10 +1077,14 @@ public class Dragon:Form{
  w.RefreshMood();if(w.mood!=6||!w.fromAction)return 88;
  w.Close();
  }else if(args.Length>0 && args[0]=="test"){
+ for(int i=0;i<10;i++)for(int j=0;j<=10;j++){
+  w.closed=j!=0;w.lid=j;
+  using(var b=new Bitmap(320,320)){using(var g=Graphics.FromImage(b))w.DrawFace(g,i,320);b.Save("frame"+i+"-"+j+".png",ImageFormat.Png);}
+ }
  string[] cases={"你好","我说错了","今天很难受","赶紧帮忙","为什么","成功了","没看懂","加油","喜欢你"};
  for(int i=0;i<9;i++){
  if(Mood(cases[i])!=i)return i+1;
- w.closed=true;using(var img=new Bitmap(320,320)){using(var g=Graphics.FromImage(img))w.DrawFace(g,i,320);img.Save("blink"+i+".png",System.Drawing.Imaging.ImageFormat.Png);}
+ w.closed=true;w.lid=10;using(var img=new Bitmap(320,320)){using(var g=Graphics.FromImage(img))w.DrawFace(g,i,320);img.Save("blink"+i+".png",System.Drawing.Imaging.ImageFormat.Png);}
  }
  }else{
  w.Pin();w.SyncSwitch(true);

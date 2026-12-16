@@ -43,6 +43,30 @@
           }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -NonInteractive -Command \"[Reflection.Assembly]::LoadFrom([IO.Path]::Combine([Environment]::GetEnvironmentVariable('PLUGIN_ROOT'),'Dragon.exe')) | Out-Null; [Dragon]::React([IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.Encoding]::UTF8).ReadToEnd())\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -NonInteractive -Command \"[Reflection.Assembly]::LoadFrom([IO.Path]::Combine([Environment]::GetEnvironmentVariable('PLUGIN_ROOT'),'Dragon.exe')) | Out-Null; [Dragon]::React([IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.Encoding]::UTF8).ReadToEnd())\"",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

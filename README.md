@@ -2,15 +2,11 @@
 
 Windows 桌面上的 Codex 插件
 
-<p>
-<img src="plugins/dragon-avatar/face0.png" alt="倾听" width="88">
-<img src="plugins/dragon-avatar/face4.png" alt="思考" width="88">
-<img src="plugins/dragon-avatar/face3.png" alt="急切" width="88">
-<img src="plugins/dragon-avatar/face6.png" alt="困惑" width="88">
-<img src="plugins/dragon-avatar/face5.png" alt="开心" width="88">
-</p>
+![龙娘十种表情](DragonFaces.png)
 
-ChatGPT龙娘会根据你的行为做出不同的表情
+v1.12.2 新增「工作」表情。生成回复时显示「思考」，调用工具时切换到「工作」，工具结束后继续「思考」。工具事件缺失时，表情可能延迟切换。
+
+八种睁眼表情使用九帧眼睑过渡，单次眨眼约 285 毫秒。开心和愧疚保留原画。
 
 ## 举例
 
@@ -34,7 +30,7 @@ codex plugin marketplace add .
 codex plugin add dragon-avatar@dragon-local
 ~~~
 
-也可下载仓库 ZIP 并解压，在包含 `.agents` 和 `plugins` 的目录运行最后两条命令。保留本地市场目录。在插件页启用白龙，在设置中审查 SessionStart、UserPromptSubmit、Stop 和 Interrupt，确认可信后允许，再新开本地会话。首次显示需要本地会话事件。没有 Windows 启动项。
+也可下载仓库 ZIP 并解压，在包含 `.agents` 和 `plugins` 的目录运行最后两条命令。保留本地市场目录。在插件页启用白龙，在设置中审查 SessionStart、UserPromptSubmit、PreToolUse、PostToolUse、Stop 和 Interrupt，确认可信后允许，再新开本地会话。首次显示需要本地会话事件。没有 Windows 启动项。
 
 已有同名市场时，先检查其来源。若指向这个 Git 仓库，在该目录执行 `git pull --ff-only` 后运行 `codex plugin add dragon-avatar@dragon-local`。切勿将其他来源的同名市场误当作本仓库。若提示缓存占用，退出白龙和客户端再尝试。
 
