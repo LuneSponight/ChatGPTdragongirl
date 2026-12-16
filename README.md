@@ -10,9 +10,9 @@ Windows 桌面上的 Codex 插件 · v1.11.0 · 免费
 <img src="plugins/dragon-avatar/face5.png" alt="开心" width="88">
 </p>
 
-白龙会眨眼，默认悬浮在 ChatGPT 或 Codex 桌面窗口右上角。切到其他应用或最小化时隐藏。支持倾听、愧疚、关怀、急切、思考、开心、困惑、坚定和害羞。
+ChatGPT龙娘会根据你的行为做出不同的表情
 
-## 这一版的变化
+## 举例
 
 | 场景 | 表现 |
 | --- | --- |
