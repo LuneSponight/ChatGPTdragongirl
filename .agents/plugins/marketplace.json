@@ -1,0 +1,20 @@
+{
+  "name": "dragon-local",
+  "interface": {
+    "displayName": "Dragon Local"
+  },
+  "plugins": [
+    {
+      "name": "dragon-avatar",
+      "source": {
+        "source": "local",
+        "path": "./plugins/dragon-avatar"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

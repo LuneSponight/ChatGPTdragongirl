@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "dragon-avatar",
+  "version": "1.0.0",
+  "description": "Windows 对话头像，根据发送消息和回答完成事件显示九种表情。",
+  "author": {
+    "name": "Dragon Avatar"
+  },
+  "extensions": {
+    "com.openai": {
+      "hooks": "./hooks/hooks.json",
+      "interface": {
+        "displayName": "白龙 · 对话头像",
+        "shortDescription": "跟随 Codex 窗口的眨眼龙娘",
+        "category": "Productivity"
+      }
+    }
+  }
+}
