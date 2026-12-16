@@ -1,6 +1,6 @@
-# ChatGPTdragongirl · 白龙对话头像
+# ChatGPTdragongirl · 龙娘桌宠
 
-Windows 桌面上的 Codex 插件 · v1.11.0 · 免费
+Windows 桌面上的 Codex 插件
 
 <p>
 <img src="plugins/dragon-avatar/face0.png" alt="倾听" width="88">
