@@ -1,3 +1,4 @@
+using Map=System.Collections.Generic.Dictionary<string,object>;
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -6,41 +7,565 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
-using System.Threading.Tasks;
+using System.Drawing.Imaging;
 public class Dragon:Form{
  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out int p);
  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Box r);
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
- struct Box{public int l,t,r,b;}
+ [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int n); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); struct Box{public int l,t,r,b;}
  static string[] labels="倾听 愧疚 关怀 急切 思考 开心 困惑 坚定 害羞".Split(' ');
+ // Score distinct cues, not repetitions. Ignore code and explicit negation.
+ static readonly string[] cues={
+ "",
+ @"抱歉|对不起|不好意思|我错了|我的(?:失误|疏忽|问题)|我.{0,8}(?:误解|说错|弄错|搞错|看错|写错|算错|理解错|疏忽|忽略|漏掉|漏了|没注意|没说清|判断有误)|你(?:又|说|搞|弄|算)错了|确实是我",
+ @"别担心|不用担心|别着急|慢慢来|先休息|休息一下|放轻松|别怕|没关系|别给自己|能理解你|我理解你|难受|心疼|不舒服|很累|好累|太累|伤心|难过|沮丧|焦虑|压力很大|压力太大|陪着你|陪你|抱抱|辛苦了|照顾好|害怕|失眠|睡不着|不开心|不高兴|委屈|别灰心|别难过|不要自责",
+ @"紧急|急死|赶紧|来不及|马上要|快帮|急需|尽快|立刻|很急|好急|(?<!别)着急|快点|抓紧|刻不容缓|马上就要|时间不多|快没了|快到期|务必先|先停下|立即停止",
+ @"想一想|分析一下|推导|为什么|怎么回事|让我想|原理",
+ @"太好|成功了|已成功|成功(?:上传|安装|创建|完成|运行|提交|解决|修复|连接)|(?:上传|安装|提交|创建|连接|运行|编译|部署)成功|搞定|恭喜|哈哈|开心|高兴|快乐|太棒|真棒|谢谢|感谢|不客气|好消息|很不错|真厉害|终于(?:好了|能|可以|跑通)|跑通了|解决了|修好了|做好了|完成了|已(?:经)?(?:完成|做好|修好|修复|解决|上传|提交|创建|通过|恢复正常)|(?:测试|验证|校验|检查|编译|全部|全都)(?:均|都|已|全部|已经)?通过|🎉|🥳|😄",
+ @"不太明白|没看懂|不确定|什么意思|没理解|疑惑|没听懂|没弄明白|不太清楚|还不清楚|无法确定|不能确定|无法判断|还不能判断|无法确认|还不能确认|(?<!不)需要确认|想确认一下|(?<!不)需要你确认|你指的是|你说的是|能否补充|可以补充一下|有点奇怪|对不上|还是不行|怎么没了|未能完成|没有跑通|失败了",
+ @"加油|一定能|再试一次|坚持|交给我|继续努力|我(?:会|来|再|先|继续|接着|帮你|陪你)(?:继续|再|帮你|把|来|先)?(?:检查|排查|处理|解决|修复|验证|尝试|跟进|查|改|做|测试|帮|带你|找|修|调整|优化|完善|开发)|我会继续|我们(?:一起|继续|一步一步|接着)|一步步来|接下来我|继续(?:开发|排查|完善|推进)|一定可以|有办法|我来把",
+ @"好可爱|真可爱|太可爱|你真好|害羞|喜欢你|夸我|夸奖|爱你|脸红|过奖|被你夸|不好意思啦|喜欢我|😘|🥰"
+ };
+ static int RequestedFace(string text){
+  if(string.IsNullOrWhiteSpace(text)||text.Length>100)return -1;
+  var match=Regex.Match(text.Trim(),@"^(?:(?:请|你|给我|龙娘|能不能|可以|帮我|现在|白龙)[，, ]*)*(?:做出|摆出|露出|表现出|来|换成|切换到|显示|做|换)(?:一下|一个|个|一副)?[「“ ]*(倾听|愧疚|关怀|急切|开心|困惑|坚定|害羞)[」” ]*(?:的)?(?:样子|表情|脸|模式)?[呀吧嘛吗呢！!。？? ]*$");
+  return match.Success?Array.IndexOf(labels,match.Groups[1].Value):-1;
+ }
+ static bool NeedsAction(string text){
+  if(String.IsNullOrWhiteSpace(text))return false;
+  if(text.Length>3000)text=text.Substring(0,1200)+"\n"+text.Substring(text.Length-1800);
+  text=Regex.Replace(text,@"(?s)\x60{3}.*?(?:\x60{3}|$)|\x60[^\x60\n]*\x60|[*_]", "");
+  foreach(string part in Regex.Split(text,@"[。！？!?；;\r\n]+")){
+   if(Regex.IsMatch(part,@"不用|无需|不必|不需要|不要|不再需要|不要求|举例|例如|示例|已经登录|已授权|已确认|无需等待"))continue;
+   if(Regex.IsMatch(part,@"(?:请(?:你|您)?|需要(?:你|您)|等(?:待)?(?:你|您)|麻烦(?:你|您)?|由你|你得|你先|你来|需要用户)(?:先|来|手动|亲自|自己|重新|帮我|完成|进行|一下|点击|打开){0,3}(?:在[^，,]{1,20})?(?:先|手动|完成|点击|重新){0,2}(?:告诉我下一步(?:做什么|怎么做)|登录|登陆|扫码|授权|批准|接管|验证身份|完成验证|操作一下|选择|做出选择|确认(?:一下|后|是否|继续|授权|操作|执行|才能|我才|$)|执行(?:下面|这条|以下|命令)|运行(?:下面|这条|以下|命令)|点击(?:允许|确认|同意)|(?:给出|下达|发送|输入|发出|给我)(?:你的|下一步|下一条|新的|明确的|一个|一条)?(?:指令|命令))|(?:等|等待|收到)(?:你|您|用户)的?(?:下一步|下一条|明确)?(?:指令|命令|授权|批准|确认|选择)|(?:登录|授权|确认|扫码|操作)(?:完成|成功|好)?(?:以后|后|完)[，, ]*(?:请)?(?:告诉我|回复|说一声|我再|我就|我才能|点继续)|(?:是否|要不要|可以让我)(?:继续执行|允许我|授权我)|(?:please sign in|please log in|waiting for your (?:approval|instructions))",RegexOptions.IgnoreCase))return true;
+  }
+  return false;
+ }
  static int Mood(string s){
- string[] patterns={"","抱歉|对不起|我错了|我.{0,5}(误解|说错|弄错|疏忽|漏掉)|我的失误|你又错了","别担心|难受|心疼|不舒服|很累|伤心|焦虑|陪着你|辛苦了|照顾好|害怕|失眠","紧急|急死|赶紧|来不及|马上要|快帮|急需|尽快|立刻","想一想|分析一下|推导|为什么|怎么回事|让我想|原理","太好|成功了|搞定|恭喜|哈哈|开心|太棒|谢谢","不太明白|没看懂|不确定|什么意思|没理解|疑惑","加油|一定能|再试一次|坚持|交给我|继续努力","好可爱|害羞|喜欢你|夸我|爱你|脸红"};
- foreach(int i in new[]{3,1,2,8,5,6,7,4}) if(Regex.IsMatch(s,patterns[i]))return i;
- return 0;
+ if(String.IsNullOrWhiteSpace(s))return 0;
+ if(s.Length>16000)s=s.Substring(0,8000)+"\n"+s.Substring(s.Length-8000);
+ s=Regex.Replace(s,@"(?s)\x60{3}.*?(?:\x60{3}|$)|\x60[^\x60\n]*\x60|https?://\S+"," ");
+ s=Regex.Replace(s,@"(?:不需要|无需|不用|不要|不必|并不|不太|并非|不是|不)(?:很|那么)?(?:着急|急需|急|紧急|赶紧|尽快|立刻|马上|喜欢你|害羞)|(?:如果|假如|一旦)(?:测试|上传|安装)?(?:成功了?|通过)"," ");
+ s=Regex.Replace(s,@"(?:还没|没有|尚未|未|没|无法|不能)(?:能)?(?:成功了?|完成了?|解决了?|搞定|修好了?|通过)","失败了");
+ int requested=RequestedFace(s);
+ if(requested>=0)return requested;
+ if(Regex.IsMatch(s,@"急得|急坏了|急死我|快告诉我.{0,10}马上改|我(?:都|真的|好)?急了|我现在很急切|急切地"))return 3;
+ if(NeedsAction(s))return 6;
+ int best=0,score=0;
+ foreach(int i in new[]{1,8,3,2,5,6,7,4}){
+ var seen=new System.Collections.Generic.HashSet<string>();
+ int first=-1;
+ foreach(Match m in Regex.Matches(s,cues[i])){
+ if(i==5&&m.Index>0&&"不没未无".IndexOf(s[m.Index-1])>=0)continue;
+ if(first<0)first=m.Index;
+ seen.Add(m.Value);
+ }
+ if(first<0)continue;
+ int points=(i==4?1:i==7?4:i==1||i==8?9:7)+(first<42?3:0)+Math.Min(2,seen.Count-1);
+ if(points>score){score=points;best=i;}
+ }
+ return best;
  }
  static string root=Path.GetDirectoryName(typeof(Dragon).Assembly.Location);
- static string data=Environment.GetEnvironmentVariable("PLUGIN_DATA")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DragonCodexAvatar");
+ static string data=Environment.GetEnvironmentVariable("DRAGON_TEST_DIR")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DragonCodexAvatar");
  static string statePath=Path.Combine(data,"mood.txt");
- public static void React(string json){
+ static readonly string codexHome=Environment.GetEnvironmentVariable("CODEX_HOME")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".codex");
+ static readonly string config=Path.Combine(codexHome,"config.toml");
+ static readonly Regex section=new Regex(@"^\[\s*plugins\s*\.\s*(['""])dragon-avatar@dragon-local\1\s*\]\s*(?:#.*)?$");
+ static readonly Regex flag=new Regex(@"^enabled\s*=\s*(true|false)\s*(?:#.*)?$");
+ static bool IsEnabled(){
+ try{
+ bool ours=false;
+ using(var f=new FileStream(config,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+ using(var reader=new StreamReader(f)){
+ string line;
+ while((line=reader.ReadLine())!=null){
+ line=line.Trim();
+ if(line.StartsWith("[")){ours=section.IsMatch(line);continue;}
+ if(!ours)continue;
+ var m=flag.Match(line);if(m.Success)return m.Groups[1].Value=="true";
+ }}
+ }catch(IOException){}catch(UnauthorizedAccessException){}
+ return false;
+ }
+ static bool HasInstance(){
+ System.Threading.Mutex m;
+ if(!System.Threading.Mutex.TryOpenExisting(instanceName,out m))return false;
+ m.Dispose();return true;
+ }
+ const string instanceName="Local\\DragonAvatarCodexV111";
+ static string TurnKey(object value){
+ if(value==null||string.IsNullOrEmpty(value.ToString()))return "-";
+ using(var sha=System.Security.Cryptography.SHA256.Create())
+ return Convert.ToBase64String(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(value.ToString()))).Substring(0,16);
+ }
+ static int FinishedMood(string text){
+ int i=Mood(text);return i==4?0:i;
+ }
+ static string[] ReadMood(){
+ try{return File.ReadAllText(statePath).Trim().Split('|');}
+ catch(IOException){}catch(UnauthorizedAccessException){}
+ return new[]{"0"};
+ }
+ static void ClearBusy(){
+ if(ReadMood()[0]!="busy")return;
+ try{File.WriteAllText(statePath,"0");}catch(IOException){}catch(UnauthorizedAccessException){}
+ }
+
+ static string aiOff=Path.Combine(data,"model-off.txt");
+ static bool ModelEnabled(){return !File.Exists(aiOff);}
+ static readonly string[] choices={"listening","guilty","caring","urgent","","happy","confused","determined","shy"};
+ static readonly System.Web.Script.Serialization.JavaScriptSerializer rpc=new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=1048576};
+ static string Get(Map d,string k){return d!=null&&d.ContainsKey(k)?d[k] as string:null;}
+ static Map Child(Map d,string k){return d!=null&&d.ContainsKey(k)?d[k] as Map:null;}
+ static bool TryChoice(string[] s,out int i){
+  i=0;return s.Length==4&&int.TryParse(s[3],out i)&&i>=0&&i<choices.Length&&i!=4;
+ }
+ static void Locked(Action action){
+  using(var m=new System.Threading.Mutex(false,@"Local\DragonAvatarModel110")){
+   try{if(!m.WaitOne(2000))return;}catch(System.Threading.AbandonedMutexException){}
+   try{action();}finally{m.ReleaseMutex();}
+  }
+ }
+ public static string Prompt(string json){
+  string output=null;
+  Locked(delegate{
+   ReactCore(json);
+   if(!ModelEnabled()||!IsEnabled())return;
+   var state=ReadMood();
+   if(state.Length!=3||state[0]!="busy"||state[1]=="-"||state[2].StartsWith("!"))return;
+   string hint="White Dragon avatar: if set_dragon_emotion is available and permitted, before your final answer call it once with turn="+state[1]+" and the emotion matching your reply in context. Honor direct expression requests (urgent for urgency). Use confused when blocked on user login, approval or instructions. Use listening for neutral. Respect opt-outs. Skip silently if unavailable. Do not alter the reply for this.";
+   output=rpc.Serialize(new{hookSpecificOutput=new{hookEventName="UserPromptSubmit",additionalContext=hint}});
+  });
+  return output;
+ }
+ static object Pick(Map p){
+  Map a=Child(p,"arguments");
+  string token=Get(a,"turn"),choice=Get(a,"emotion");
+  int index=Array.IndexOf(choices,choice);
+  bool saved=false;
+  if(Get(p,"name")=="set_dragon_emotion"&&a!=null&&a.Count==2&&index>=0&&index!=4&&token!=null&&token!="-"){
+   Locked(delegate{
+    if(!IsEnabled()||!ModelEnabled())return;
+    string[] s=ReadMood();
+    if(s.Length!=3||s[2].StartsWith("!")||s[0]!="busy"||s[1]!=token||DateTime.UtcNow-File.GetLastWriteTimeUtc(statePath)>TimeSpan.FromHours(3))return;
+    File.WriteAllText(statePath,String.Join("|",s)+"|"+index);saved=true;
+   });
+  }
+  return new{isError=!saved,content=new[]{new{type="text",text=saved?"Queued for end of turn.":"Not queued. Inactive, stale or invalid choice. Do not retry."}}};
+ }
+ static object Dispatch(string method,Map p){
+  if(method=="initialize"){
+   string v=Get(p,"protocolVersion");
+   if(v!="2025-11-25"&&v!="2025-06-18"&&v!="2025-03-26"&&v!="2024-11-05")v="2025-11-25";
+   return new{protocolVersion=v,capabilities=new{tools=new{}},serverInfo=new{name="dragon-avatar",version="1.11.0"}};
+  }
+  if(method=="ping")return new Map();
+  if(method=="tools/list")return new{tools=new[]{new{
+   name="set_dragon_emotion",description="Queue one local avatar expression for the current reply. Use only the turn token from this turn's White Dragon prompt. No message text. Thinking is automatic.",
+   inputSchema=new{type="object",properties=new{turn=new{type="string",pattern="^[A-Za-z0-9+/]{16}$"},emotion=new{type="string",@enum=Array.FindAll(choices,v=>v.Length>0)}},required=new[]{"turn","emotion"},additionalProperties=false},
+   annotations=new{readOnlyHint=false,destructiveHint=false,openWorldHint=false}
+  }}};
+  if(method=="tools/call")return Pick(p);
+  return null;
+ }
+ static int Serve(){
+  try{
+   using(var input=new StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8))
+   using(var output=new StreamWriter(Console.OpenStandardOutput(),new System.Text.UTF8Encoding(false)){AutoFlush=true}){
+    string line;
+    while((line=input.ReadLine())!=null){
+     object id=null,response;
+     try{
+      var req=rpc.Deserialize<Map>(line);
+      if(!req.TryGetValue("id",out id))continue;
+      object result=Dispatch(Get(req,"method"),Child(req,"params"));
+      if(result==null)response=new{jsonrpc="2.0",id,error=new{code=-32601,message="Unknown method"}};
+      else response=new{jsonrpc="2.0",id,result};
+     }catch(Exception){response=new{jsonrpc="2.0",id,error=new{code=-32600,message="Invalid request"}};}
+     output.WriteLine(rpc.Serialize(response));
+    }
+   }
+  }catch(IOException){}
+  return 0;
+ }
+
+ public static void React(string json){Locked(delegate{ReactCore(json);});}
+ static void ReactCore(string json){
+ if(!IsEnabled())return;
  var obj=new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=16777216}.Deserialize<System.Collections.Generic.Dictionary<string,object>>(json);
- bool start=(string)obj["hook_event_name"]=="UserPromptSubmit";
+ string ev=(string)obj["hook_event_name"];
+ if(ev=="SessionStart"&&!HasInstance())ClearBusy();
+ if(ev!="SessionStart"&&ev!="UserPromptSubmit"&&ev!="Stop"&&ev!="Interrupt")return;
+ if(ev!="SessionStart"){
+ bool start=ev=="UserPromptSubmit";
  object value;obj.TryGetValue(start?"prompt":"last_assistant_message",out value);
- int m=Mood(value as string??"");
- if(start&&m==0)m=4;
+ object turn;obj.TryGetValue("turn_id",out turn);
+ string key=TurnKey(turn);
  Directory.CreateDirectory(data);
- File.WriteAllText(statePath,m.ToString());
- if(Environment.GetEnvironmentVariable("DRAGON_TEST")!="1")
+ if(start){
+ int face=RequestedFace(value as string);
+ File.WriteAllText(statePath,"busy|"+key+"|"+(face>=0?"!"+face:FinishedMood(value as string??"").ToString()));
+ }else{
+ string[] prior=ReadMood();
+ if(prior.Length>=2&&prior[0]=="busy"&&prior[1]!="-"&&key!="-"&&prior[1]!=key)return;
+ int m=0;bool selected=false;
+ if(ev=="Stop"){
+ if(prior[0]=="busy"&&prior.Length==4&&prior[1]==key&&ModelEnabled()&&TryChoice(prior,out m)){
+ selected=true;
+ }else m=FinishedMood(value as string??"");
+ if(m==0&&prior.Length==3&&prior[0]=="busy")int.TryParse(prior[2],out m);
+ }
+ string result=selected?m+"|model":m.ToString();
+ if(ev=="Stop"){
+  int face;
+  if(prior.Length>=3&&prior[0]=="busy"&&prior[2].StartsWith("!")&&int.TryParse(prior[2].Substring(1),out face)&&face>=0&&face<9&&face!=4)result=face+"|request";
+  else if(NeedsAction(value as string))result="6|action";
+ }
+ File.WriteAllText(statePath,result);
+ }
+ }
+ if(Environment.GetEnvironmentVariable("DRAGON_TEST")!="1"&&!HasInstance()&&IsEnabled())
  Process.Start(new ProcessStartInfo(Path.Combine(root,"Dragon.exe"),"show"){UseShellExecute=true,WorkingDirectory=root});
  }
  Image[] faces=new Image[9];
  Random rand=new Random();Timer blink=new Timer{Interval=3300};bool closed;
- int mood=0,manual=-1; bool hidden=false;
+ DateTime previewEnds;
+ // Read UI Automation from one validated foreground window, on a worker thread.
+ // Only the derived state crosses the thread boundary. No screenshots, clipboard, or input values.
+ sealed class ReplyView {
+  readonly UA.IUIAutomation ui;
+  readonly Func<bool> allowed;
+  readonly Rectangle bounds;
+  const UA.TreeScope Below=UA.TreeScope.TreeScope_Descendants;
+  const UA.TreeScope Self=UA.TreeScope.TreeScope_Element;
+  const int Kind=30003,Name=30005,Role=30101,Offscreen=30022,Button=50000,Text=50020,Edit=50004,Document=50030;
+  public const int Waiting=-4,Missing=-3,Idle=-2,Thinking=-1;
+  public ReplyView(Rectangle b,Func<bool> gate){
+   allowed=gate;bounds=b;
+   ui=new UA.CUIAutomation();
+   try{var newer=(UA.IUIAutomation6)ui;newer.ConnectionTimeout=1200;newer.TransactionTimeout=1800;}catch{}
+  }
+  UA.IUIAutomationCondition Eq(int prop,object value){return ui.CreatePropertyCondition(prop,value);}
+  UA.IUIAutomationCondition Both(UA.IUIAutomationCondition a,UA.IUIAutomationCondition b){return ui.CreateAndCondition(a,b);}
+  UA.IUIAutomationCondition Names(params string[] names){
+   return ui.CreateOrConditionFromArray(Array.ConvertAll(names,s=>Eq(Name,s)));
+  }
+  bool Visible(UA.IUIAutomationElement el){
+   if(el==null||el.CurrentIsOffscreen!=0)return false;
+   var r=el.CurrentBoundingRectangle;
+   return r.right>r.left&&r.bottom>r.top&&bounds.IntersectsWith(Rectangle.FromLTRB(r.left,r.top,r.right,r.bottom));
+  }
+  UA.IUIAutomationElement Last(UA.IUIAutomationElement scope,UA.IUIAutomationCondition query){
+   if(!allowed())return null;
+   var items=scope.FindAll(Below,query);
+   for(int i=items.Length-1;i>=0&&i>=items.Length-12;i--){
+    var el=items.GetElement(i);if(Visible(el))return el;
+   }
+   return null;
+  }
+  bool Same(UA.IUIAutomationElement a,UA.IUIAutomationElement b){return a!=null&&b!=null&&ui.CompareElements(a,b)!=0;}
+  static bool Excluded(UA.IUIAutomationElement el){
+   int type=el.CurrentControlType;
+   if(type==Button||type==Edit||type==50003||type==50007||type==50011||type==50009||el.CurrentIsPassword!=0)return true;
+   string role=el.CurrentAriaRole??"";
+   return Regex.IsMatch(role,@"^(textbox|searchbox|navigation|menu|menubar|toolbar|dialog|complementary|tablist|tree|code)$",RegexOptions.IgnoreCase);
+  }
+  int ReadReply(UA.IUIAutomationElement scope,UA.IUIAutomationElement marker){
+   var walker=ui.RawViewWalker;
+   var parent=walker.GetParentElement(marker);
+   for(int depth=0;depth<9&&parent!=null&&allowed();depth++,parent=walker.GetParentElement(parent)){
+    if(Same(parent,scope)||parent.CurrentControlType==Document||parent.CurrentAriaRole=="main")break;
+    if(Excluded(parent))continue;
+    // Do not use a container that spans the input, several turns or a user message.
+    var forbidden=ui.CreateOrConditionFromArray(new[]{
+     Eq(Kind,Edit),Eq(Role,"textbox"),Eq(Role,"navigation"),Eq(Role,"article"),
+     Names("你说：","你说:","You said:","You said","你说","编辑消息","编辑提示","Edit message","Edit prompt","编辑提示词")
+    });
+    if(parent.FindFirst(Below,forbidden)!=null)break;
+    var cache=ui.CreateCacheRequest();cache.AddProperty(30001);cache.AddProperty(Offscreen);
+    var nodes=parent.FindAllBuildCache(Below,Eq(Kind,Text),cache);
+    var footer=marker.CurrentBoundingRectangle;
+    var parts=new System.Collections.Generic.List<string>();int length=0;
+    for(int k=nodes.Length-1;k>=0&&length<1200&&parts.Count<20&&allowed();k--){
+     var text=nodes.GetElement(k);var r=text.CachedBoundingRectangle;
+     if(text.CachedIsOffscreen!=0||r.bottom<=r.top||r.right<=r.left||r.bottom>footer.top+6||
+        !bounds.IntersectsWith(Rectangle.FromLTRB(r.left,r.top,r.right,r.bottom)))continue;
+     var p=walker.GetParentElement(text);bool safe=false;
+     for(int j=0;j<14&&p!=null;j++){
+      if(Same(p,parent)){safe=true;break;}
+      if(Excluded(p))break;
+      p=walker.GetParentElement(p);
+     }
+     if(!safe||!allowed()||!Visible(text))continue;
+     string line=(text.CurrentName??"").Trim();
+     if(line.Length==0||line=="ChatGPT"||line=="ChatGPT 说："||line=="ChatGPT said:")continue;
+     parts.Add(line.Length>1200?line.Substring(0,1200):line);length+=line.Length;
+    }
+    if(parts.Count>0&&allowed()){
+     parts.Reverse();return FinishedMood(String.Join(" ",parts.ToArray()));
+    }
+    if(parent.CurrentAriaRole=="article")break;
+   }
+   return Idle;
+  }
+  public int Observe(IntPtr handle){
+   if(!allowed())return Missing;
+   var window=ui.ElementFromHandle(handle);
+   if(window==null)return Missing;
+   var doc=window.FindFirst(Below,Both(Eq(Kind,Document),Eq(Offscreen,false)))??window;
+   var main=doc.FindFirst(Below,Eq(Role,"main"))??doc;
+   var wait=Both(ui.CreateOrConditionFromArray(new[]{Eq(Role,"status"),Eq(Kind,Button),Eq(Role,"alert"),Eq(Role,"dialog")}),
+     Names("等待你的操作","等待用户操作","等待你的批准","等待批准","等待审批","需要你的操作","等待你的确认","需要你的确认","等待你登录","等待你的指令","请接管浏览器","接管浏览器","允许一次","本次允许","Waiting for approval","Awaiting approval","Waiting for your input","Waiting for you","Take over browser","Allow once"));
+   if(Last(doc,wait)!=null)return Waiting;
+   var stop=Both(Eq(Kind,Button),Names("停止生成","停止生成回复","停止生成回答","停止","停止回答","停止回复","停止流式传输","停止输出","停止任务","中断","中断任务","Stop","Stop generating","Stop streaming","Stop response","Stop generating response","Stop task","Interrupt","停止生成 (Esc)","停止生成（Esc）","Stop (Esc)"));
+   if(Last(main,stop)!=null)return Thinking;
+   var thinking=Both(ui.CreateOrConditionFromArray(new[]{Eq(Kind,Text),Eq(Role,"status"),Eq(Kind,Button)}),
+       Names("正在思考","正在思考…","正在思考...","思考中","思考中…","正在生成","正在生成…","正在工作","Thinking","Thinking...","Thinking…","Working…","Generating…"));
+   var status=Last(main,thinking);
+   var actions=Both(Eq(Kind,Button),Names("点赞","点踩","顶","踩","喜欢","不喜欢","好评","差评","好回答","差回答","回复不错","回复不好","好的回答","不好的回答","有帮助","没有帮助","给此回复点赞","给此回复点踩","喜欢此回复","不喜欢此回复","赞同","不赞同","回答得好","回答得不好","复制回复","复制回答","复制响应","重新生成","Good response","Bad response","Good answer","Bad answer","Like response","Dislike response","Copy response","Copy answer","Regenerate","Read aloud","朗读"));
+   var footer=Last(main,actions);
+   if(status==null){
+    var copy=Last(main,Both(Eq(Kind,Button),Names("复制","Copy")));
+    if(copy!=null&&allowed()&&(footer==null||copy.CurrentBoundingRectangle.top>footer.CurrentBoundingRectangle.bottom)){
+     var group=ui.RawViewWalker.GetParentElement(copy);
+     var peers=Both(Eq(Kind,Button),Names("分享","分享回复","Share","Share response","重新尝试","Retry"));
+     var share=group==null||Same(group,main)?null:Last(group,peers);
+     if(share!=null&&Math.Abs(share.CurrentBoundingRectangle.top-copy.CurrentBoundingRectangle.top)<14)footer=copy;
+    }
+   }
+   if(status!=null&&(footer==null||status.CurrentBoundingRectangle.top>=footer.CurrentBoundingRectangle.bottom))return Thinking;
+   if(footer!=null&&allowed())return ReadReply(main,footer);
+   return Same(doc,window)&&Same(main,window)?Missing:Idle;
+  }
+ }
+ volatile bool listening=true;
+ volatile int viewEpoch;
+ bool scanning;
+ IntPtr watched;
+ int view=ReplyView.Missing;
+ DateTime nextScan=DateTime.MinValue;
+ int quiet;
+ bool fromRequest,fromAction;
+ bool fromModel;
+ string SourceLabel(){return view==ReplyView.Waiting||fromAction?"等你操作":fromRequest?"指定表情":fromModel?"模型选择":!listening?(eventSeen?"自动识别":"等待事件"):view==ReplyView.Thinking?"生成中":view>=0?"已读回复":view==ReplyView.Idle?"等待回复":eventSeen?"自动识别":"等待界面";}
+ void PauseView(){
+  if(watched!=IntPtr.Zero){watched=IntPtr.Zero;viewEpoch++;}
+  view=ReplyView.Missing;quiet=0;nextScan=DateTime.MinValue;
+ }
+ void Scan(IntPtr h,Rectangle area){
+  if(!listening||h==IntPtr.Zero||h!=GetForegroundWindow()||popup.Visible||!Visible)return;
+  if(watched!=h){PauseView();watched=h;}
+  if(scanning||DateTime.UtcNow<nextScan)return;
+  int epoch=viewEpoch;scanning=true;nextScan=DateTime.UtcNow.AddMilliseconds(570);
+  System.Threading.ThreadPool.QueueUserWorkItem(_=>{
+   int found=ReplyView.Missing;
+   Func<bool> ok=()=>listening&&epoch==viewEpoch&&h==GetForegroundWindow()&&IsWindowVisible(h)&&!IsIconic(h);
+   try{if(ok()&&IsEnabled())found=new ReplyView(area,ok).Observe(h);}catch(Exception){found=ReplyView.Missing;}
+   try{BeginInvoke((MethodInvoker)delegate{
+    scanning=false;
+    if(!ok()||!active||hidden||!Visible||popup.Visible||watched!=h)return;
+    if(found==ReplyView.Thinking||found==ReplyView.Waiting){quiet=0;}
+    else if((view==ReplyView.Thinking||view>0)&&found<0&&++quiet<3)return;else if(found>=0)quiet=0;
+    int previous=view;view=found;
+    if(previous!=view){RefreshMood();if(popup.Visible)picker.Invalidate();}
+   });}catch(InvalidOperationException){}
+  });
+ }
+
+ bool eventSeen;
+ int mood=0,manual=-1; bool hidden=false,busy;
+ void RefreshMood(){
+ string[] state=ReadMood();
+ busy=view==ReplyView.Thinking||(state[0]=="busy"&&DateTime.UtcNow-File.GetLastWriteTimeUtc(statePath)<TimeSpan.FromHours(3));
+ int pick=0;
+ bool oldModel=fromModel;
+ bool fresh=!busy&&state.Length==2&&DateTime.UtcNow-File.GetLastWriteTimeUtc(statePath)<TimeSpan.FromSeconds(20);
+ fromAction=fresh&&state[1]=="action";
+ fromRequest=fresh&&state[1]=="request"&&int.TryParse(state[0],out pick)&&pick>=0&&pick<9&&pick!=4;
+ fromModel=!busy&&state.Length==2&&state[1]=="model"&&int.TryParse(state[0],out pick)&&pick>=0&&pick<9&&pick!=4&&DateTime.UtcNow-File.GetLastWriteTimeUtc(statePath)<TimeSpan.FromSeconds(20)&&ModelEnabled();
+ if(oldModel!=fromModel&&popup.Visible)picker.Invalidate();
+ bool wasPreview=manual>=0;
+ bool before=eventSeen;eventSeen=File.Exists(statePath);
+ if(busy||DateTime.UtcNow>=previewEnds)manual=-1;
+ if(popup.Visible&&(before!=eventSeen||wasPreview!=(manual>=0)))picker.Invalidate();
+ int i;
+ if(view==ReplyView.Waiting)i=6;
+ else if(busy)i=4;
+ else if(manual>=0)i=manual;
+ else if(fromRequest||fromModel)i=pick;
+ else if(fromAction)i=6;
+ else if(view>0)i=view;
+ else if(state.Length==2)i=0;
+ else if(!int.TryParse(state[0],out i)||i<0||i>=9||i==4||DateTime.UtcNow-File.GetLastWriteTimeUtc(statePath)>TimeSpan.FromSeconds(20))i=0;
+ if(i!=mood){mood=i;Render();if(popup.Visible)picker.Invalidate();}
+ string title="白龙 · "+(busy?"生成中":manual>=0?"预览":SourceLabel())+" · "+labels[i];
+ if(tray.Text!=title)tray.Text=title;
+ }
  NotifyIcon tray=new NotifyIcon();
  Timer timer=new Timer{Interval=300};
- int ticks;
+ bool active;
+ DateTime lastWrite=DateTime.MinValue;
+ int offTicks;
+ static bool DesktopRunning(){
+ foreach(string app in new[]{"Codex","ChatGPT","ChatGPT Desktop"}){
+ try{var list=Process.GetProcessesByName(app);bool any=list.Length>0;foreach(var p in list)p.Dispose();if(any)return true;}catch{}
+ }
+ return false;
+ }
+ void SyncSwitch(bool force){
+ DateTime t;
+ try{t=File.GetLastWriteTimeUtc(config);}catch{t=DateTime.MinValue;}
+ if(!force&&t==lastWrite)return;
+ lastWrite=t;
+ bool on=IsEnabled();
+ if(active==on)return;
+ active=on;offTicks=0;
+ if(!active){
+ PauseView();ClearBusy();
+ FinishDrag(false);blink.Stop();feedback.Stop();closed=tapped=false;
+ popup.Hide();Hide();tray.Visible=false;return;
+ }
+ hidden=false;blink.Start();Pin();
+ }
+ int poll;
+
+ int diameter, pad;
+ int normal,percent=100,grip,startD,startPad;
+ bool hover;
+ Rectangle resizeArea;
+ readonly string scaleFile=Path.Combine(data,"scale.txt");
+ void SetScale(int value){
+ percent=Math.Max(60,Math.Min(220,value));
+ diameter=(int)Math.Round(normal*percent/100.0);
+ pad=(int)Math.Ceiling(diameter/9f);
+ ClientSize=new Size(diameter+2*pad,(int)Math.Ceiling(diameter*142/108f)+2*pad);
+ }
+ void SaveScale(){
+ try{Directory.CreateDirectory(data);File.WriteAllText(scaleFile,percent.ToString());}
+ catch(IOException){}catch(UnauthorizedAccessException){}
+ }
+ void ResetScale(){
+ var area=Screen.FromRectangle(Bounds).WorkingArea;
+ Point center=new Point(Left+Width/2,Top+Width/2);
+ SetScale(100);SaveScale();
+ if(placed){Location=Constrain(new Point(center.X-Width/2,center.Y-Width/2),area);SavePosition();}
+ else Pin();
+ Render();
+ }
+ int GripRadius(){return Math.Max(9,(int)Math.Round(normal*.09));}
+ Point GripPoint(int side){
+ int inset=(int)Math.Round(diameter*.34);
+ return new Point(Width/2+side*inset,Width/2+inset);
+ }
+ int HitGrip(Point pt){
+ int side=pt.X<Width/2?-1:1;
+ Point c=GripPoint(side);int dx=c.X-pt.X,dy=c.Y-pt.Y,r=GripRadius()+2;
+ return dx*dx+dy*dy<=r*r?side:0;
+ }
+ void DrawGrip(Graphics g,int side){
+ Point pt=GripPoint(side);
+ float x=pt.X-pad,y=pt.Y-pad,r=GripRadius();
+ using(var b=new SolidBrush(grip==side?Color.FromArgb(99,76,153):Color.FromArgb(135,112,182)))
+ using(var rim=new Pen(Color.White,r*.14f))
+ using(var line=new Pen(Color.White,r*.14f)){
+ g.FillEllipse(b,x-r,y-r,2*r,2*r);g.DrawEllipse(rim,x-r,y-r,2*r,2*r);
+ line.StartCap=line.EndCap=LineCap.Round;
+ float a=.44f*r;
+ g.DrawLine(line,x-side*a,y-a,x+side*a,y+a);
+ foreach(int sign in new[]{-1,1}){
+ float u=x+sign*side*a,v=y+sign*a;
+ g.DrawLine(line,u,v,u-sign*side*a*.8f,v);
+ g.DrawLine(line,u,v,u,v-sign*a*.8f);
+ }}
+ }
+ protected override void OnMouseEnter(EventArgs e){
+ base.OnMouseEnter(e);hover=true;Render();
+ }
+ protected override void OnMouseLeave(EventArgs e){
+ base.OnMouseLeave(e);hover=false;overMenu=false;if(!pressed){Cursor=Cursors.Hand;Render();}
+ }
+ readonly string positionFile=Path.Combine(data,"position.txt");
+ bool placed,pressed,dragging;
+ Point down,initial;
+ Point Constrain(Point pos,Rectangle area){
+ return new Point(Math.Max(area.Left,Math.Min(pos.X,area.Right-Width)),
+ Math.Max(area.Top,Math.Min(pos.Y,area.Bottom-Height)));
+ }
+ void RestorePosition(){
+ try{
+ string[] parts=File.ReadAllText(positionFile).Split(',');
+ if(parts.Length!=2)return;
+ Point pt=new Point(int.Parse(parts[0]),int.Parse(parts[1]));
+ Rectangle bounds=new Rectangle(pt,Size);
+ foreach(var screen in Screen.AllScreens)if(screen.WorkingArea.IntersectsWith(bounds)){
+ Location=Constrain(pt,Screen.FromRectangle(bounds).WorkingArea);placed=true;return;
+ }
+ }catch(IOException){}catch(UnauthorizedAccessException){}catch(FormatException){}catch(OverflowException){}
+ }
+ void SavePosition(){
+ try{Directory.CreateDirectory(data);File.WriteAllText(positionFile,placed?Left+","+Top:"default");}
+ catch(IOException){}catch(UnauthorizedAccessException){}
+ }
+ protected override void OnMouseDown(MouseEventArgs e){
+ base.OnMouseDown(e);
+ if(e.Button!=MouseButtons.Left)return;
+ if(OnButton(e.Location)){menuPress=true;return;}
+ if(popup.Visible)popup.Hide();
+ grip=HitGrip(e.Location);startD=diameter;startPad=pad;resizeArea=Screen.FromRectangle(Bounds).WorkingArea;
+ initial=Location;down=PointToScreen(e.Location);pressed=true;dragging=false;Capture=true;
+ }
+ void MoveToPointer(Point pt){
+ int dx=pt.X-down.X,dy=pt.Y-down.Y;
+ if(!dragging){
+ var threshold=SystemInformation.DragSize;
+ if(Math.Abs(dx)<Math.Max(4,threshold.Width)&&Math.Abs(dy)<Math.Max(4,threshold.Height))return;
+ dragging=true;if(grip==0)Cursor=Cursors.SizeAll;
+ }
+ if(grip!=0){
+ double change=(grip*dx+dy)/1.68;
+ int next=(int)Math.Round((startD+change)*100/normal);
+ SetScale(next);
+ int left=initial.X+startPad-pad+(grip<0?startD-diameter:0);
+ Location=Constrain(new Point(left,initial.Y+startPad-pad),resizeArea);
+ Render();return;
+ }
+ Location=Constrain(new Point(initial.X+dx,initial.Y+dy),Screen.FromPoint(pt).WorkingArea);
+ }
+ protected override void OnMouseMove(MouseEventArgs e){
+ base.OnMouseMove(e);if(pressed){MoveToPointer(PointToScreen(e.Location));return;}
+ bool inside=OnButton(e.Location);if(inside!=overMenu){overMenu=inside;Render();}
+ int side=HitGrip(e.Location);
+ Cursor=side<0?Cursors.SizeNESW:side>0?Cursors.SizeNWSE:Cursors.Hand;
+ }
+ void FinishDrag(bool allowTap){
+ if(!pressed)return;
+ pressed=false;Capture=false;Cursor=Cursors.Hand;
+ if(dragging){placed=true;SavePosition();if(grip!=0)SaveScale();}
+ else if(allowTap&&grip==0)Tap();
+ dragging=false;grip=0;Render();
+ }
+ protected override void OnMouseUp(MouseEventArgs e){
+ if(e.Button==MouseButtons.Right){OpenPicker();return;}
+ if(menuPress&&e.Button==MouseButtons.Left){menuPress=false;if(OnButton(e.Location))OpenPicker();return;}
+ if(pressed&&e.Button==MouseButtons.Left)FinishDrag(true);
+ base.OnMouseUp(e);
+ }
+ protected override void OnMouseCaptureChanged(EventArgs e){
+ base.OnMouseCaptureChanged(e);if(!Capture&&pressed)FinishDrag(false);
+ }
+ void Place(Rectangle area){
+ if(placed||pressed)return;
+ int top=area.Top+100+(int)(diameter*.40);
+ int y=Math.Max(area.Top+pad,Math.Min(top,area.Bottom-Height));
+ Point dest=new Point(area.Right-diameter-40-pad,y-pad);
+ if(Location!=dest)Location=dest;
+ }
+ void Pin(){Place(Screen.PrimaryScreen.WorkingArea);}
+ void ResetPosition(){placed=false;SavePosition();Pin();}
  protected override bool ShowWithoutActivation{get{return true;}}
- protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08000000;return p;}}
+ protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08080000;return p;}}
  void DrawFace(Graphics g,int i,int d){
  g.InterpolationMode=InterpolationMode.HighQualityBicubic;
  g.DrawImage(faces[i],0,0,d,d);
@@ -56,63 +581,442 @@ public class Dragon:Form{
  g.Restore(temp);}
  g.Restore(state);
  }
- protected override void OnPaint(PaintEventArgs e){
- var g=e.Graphics;int d=Width;
+ [DllImport("user32.dll",SetLastError=true)] static extern bool UpdateLayeredWindow(IntPtr hwnd,IntPtr dst,ref Point loc,ref Size size,IntPtr src,ref Point origin,int key,ref Blend blend,int flags);
+ [StructLayout(LayoutKind.Sequential,Pack=1)] struct Blend{public byte op,flags,alpha,format;}
+ [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+ [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
+ [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+ [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+ static GraphicsPath Pill(RectangleF r){
+ var p=new GraphicsPath();p.AddArc(r.Left,r.Top,r.Height,r.Height,90,180);
+ p.AddArc(r.Right-r.Height,r.Top,r.Height,r.Height,270,180);p.CloseFigure();return p;
+ }
+ static void Star(Graphics g,float x,float y,float r,Color c){
+ PointF[] points=new PointF[8];
+ for(int i=0;i<8;i++){double a=i*Math.PI/4;float len=(i%2==0?r:r*.37f);points[i]=new PointF(x+(float)Math.Cos(a)*len,y+(float)Math.Sin(a)*len*1.18f);}
+ using(var b=new SolidBrush(c))g.FillPolygon(b,points);
+ }
+ bool tapped;
+ Timer feedback=new Timer{Interval=460};
+ void Tap(){
+ tapped=true;feedback.Stop();feedback.Start();closed=true;blink.Stop();blink.Interval=155;blink.Start();Render();
+ }
+ sealed class Picker:Control{
+ readonly Dragon owner;
+ readonly float scale;
+ int hot=-1;
+ static readonly Color ink=Color.FromArgb(55,45,80),violet=Color.FromArgb(109,78,166);
+ public Picker(Dragon w){
+ owner=w;scale=Math.Min(w.normal/108f,Math.Min(Screen.PrimaryScreen.WorkingArea.Height/358f,Screen.PrimaryScreen.WorkingArea.Width/250f));
+ Size=new Size((int)Math.Ceiling(232*scale),(int)Math.Ceiling(326*scale));
+ BackColor=Color.FromArgb(252,251,255);Margin=Padding.Empty;DoubleBuffered=true;TabStop=true;
+ AccessibleName="龙娘表情与布局";
+ }
+ public static GraphicsPath Round(RectangleF r,float radius){
+ float d=radius*2;var p=new GraphicsPath();
+ p.AddArc(r.Left,r.Top,d,d,180,90);p.AddArc(r.Right-d,r.Top,d,d,270,90);
+ p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);p.AddArc(r.Left,r.Bottom-d,d,d,90,90);p.CloseFigure();return p;
+ }
+ static RectangleF BoxAt(int id){
+ if(id==9)return new RectangleF(132,11,86,27);
+ if(id>=10)return new RectangleF(10+(id-10)*108,278,104,36);
+ return new RectangleF(10+72*(id%3),48+73*(id/3),68,69);
+ }
+ static void TextAt(Graphics g,string s,RectangleF box,float size,Color c,bool bold){
+ using(var b=new SolidBrush(c))
+ using(var f=new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel))
+ using(var fmt=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap})
+ g.DrawString(s,f,b,box,fmt);
+ }
+ static void Tile(Graphics g,RectangleF box,Color color,int radius){
+ using(var path=Round(box,radius))using(var b=new SolidBrush(color))g.FillPath(b,path);
+ }
+ public void PaintMenu(Graphics g){
+ g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
+ g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+ g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+ g.ScaleTransform(scale,scale);
+ using(var p=Round(new RectangleF(.5f,.5f,231,325),15))
+ using(var pen=new Pen(Color.FromArgb(211,202,232),1))g.DrawPath(pen,p);
+ TextAt(g,"表情",new RectangleF(14,10,38,28),15,ink,true);
+ Star(g,61,24,3.5f,Color.FromArgb(169,147,214));
+ var pale=Color.FromArgb(239,233,252);
+ var auto=BoxAt(9);
+ bool on=owner.manual<0;
+ Tile(g,auto,on?violet:hot==9?Color.FromArgb(224,214,250):pale,13);
+ TextAt(g,!on?"回到自动":owner.SourceLabel(),auto,12,on?Color.White:violet,true);
+ for(int i=0;i<9;i++){
+ var r=BoxAt(i);
+ bool selected=owner.manual<0?i==owner.mood:i==owner.manual;
+ if(selected||hot==i)Tile(g,r,selected?Color.FromArgb(231,222,252):pale,11);
+ g.DrawImage(owner.faces[i],r.X+14,r.Y+5,40,40);
+ TextAt(g,labels[i],new RectangleF(r.X,r.Y+45,68,21),12,selected?violet:ink,selected);
+ if(selected){
+ using(var b=new SolidBrush(violet))g.FillEllipse(b,r.Right-19,r.Y+32,13,13);
+ using(var pen=new Pen(Color.White,1.4f))g.DrawLines(pen,new PointF[]{new PointF(r.Right-16,r.Y+38),new PointF(r.Right-13.5f,r.Y+41),new PointF(r.Right-9,r.Y+36)});
+ }}
+ using(var pen=new Pen(Color.FromArgb(227,220,241)))g.DrawLine(pen,16,271,216,271);
+ for(int i=10;i<12;i++){
+ var r=BoxAt(i);if(hot==i)Tile(g,r,pale,10);
+ float x=r.X+19,y=r.Y+18;
+ using(var p=new Pen(violet,1.45f)){
+ p.StartCap=p.EndCap=LineCap.Round;
+ if(i==10){g.DrawArc(p,x-6,y-6,12,12,-145,300);g.DrawLines(p,new[]{new PointF(x-5,y-8),new PointF(x-5,y-3),new PointF(x,y-3)});}
+ else{g.DrawBezier(p,x-7,y,x-4,y-7,x+4,y-7,x+7,y);g.DrawBezier(p,x-7,y,x-4,y+7,x+4,y+7,x+7,y);g.DrawLine(p,x-6,y+6,x+6,y-6);}
+ }
+ TextAt(g,i==10?"重置布局":"暂时隐藏",new RectangleF(r.X+28,r.Y,68,r.Height),12,ink,false);
+ }}
+ protected override void OnPaint(PaintEventArgs e){PaintMenu(e.Graphics);}
+ int Hit(Point pt){for(int i=0;i<12;i++)if(BoxAt(i).Contains(pt.X/scale,pt.Y/scale))return i;return -1;}
+ protected override void OnMouseMove(MouseEventArgs e){
+ base.OnMouseMove(e);int h=Hit(e.Location);if(h!=hot){hot=h;Cursor=h<0?Cursors.Default:Cursors.Hand;Invalidate();}}
+ protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hot=-1;Invalidate();}
+ protected override void OnMouseUp(MouseEventArgs e){
+ base.OnMouseUp(e);if(e.Button==MouseButtons.Left)owner.Choose(Hit(e.Location));}
+ public void TestClick(int x,int y){OnMouseUp(new MouseEventArgs(MouseButtons.Left,1,x,y,0));}
+ }
+ Picker picker;
+ sealed class Palette:Form{
+ public Palette(Picker content){
+ FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
+ AutoScaleMode=AutoScaleMode.None;StartPosition=FormStartPosition.Manual;
+ Padding=Padding.Empty;BackColor=content.BackColor;ClientSize=content.Size;
+ content.Dock=DockStyle.Fill;Controls.Add(content);
+ using(var path=Picker.Round(new RectangleF(0,0,Width,Height),Width*15f/232))Region=new Region(path);
+ }
+ public void TestDeactivate(){OnDeactivate(EventArgs.Empty);}
+ public void TestEscape(){var msg=new Message();ProcessCmdKey(ref msg,Keys.Escape);}
+ protected override void OnDeactivate(EventArgs e){base.OnDeactivate(e);if(Visible)Hide();}
+ protected override bool ProcessCmdKey(ref Message msg,Keys key){
+ if(key==Keys.Escape){Hide();return true;}return base.ProcessCmdKey(ref msg,key);
+ }
+ protected override void OnFormClosing(FormClosingEventArgs e){
+ if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();return;}base.OnFormClosing(e);
+ }
+ }
+ Palette popup;
+ bool menuPress;
+ bool overMenu;
+ RectangleF ButtonBox(){float u=diameter/108f;return new RectangleF(81*u,116*u,26*u,26*u);}
+ bool OnButton(Point pt){return ButtonBox().Contains(pt.X-pad,pt.Y-pad);}
+ void Choose(int id){
+ if(id<0||id>11||!active)return;
+ popup.Hide();
+ if(id==10){ResetScale();ResetPosition();Tick(null,null);}
+ else if(id==11)Toggle();
+ else{manual=id==9?-1:id;previewEnds=DateTime.UtcNow.AddSeconds(5);RefreshMood();}
+ }
+ void BuildMenu(){
+ picker=new Picker(this);
+ popup=new Palette(picker);
+ popup.VisibleChanged+=(s,e)=>{overMenu=false;Render();};
+ var outside=new Timer{Interval=25};
+ outside.Tick+=(s,e)=>{
+ if(!popup.Visible){outside.Stop();return;}
+ if(Control.MouseButtons!=MouseButtons.None&&!popup.Bounds.Contains(Control.MousePosition)&&!Bounds.Contains(Control.MousePosition))popup.Hide();
+ };
+ popup.VisibleChanged+=(s,e)=>{if(popup.Visible)outside.Start();else outside.Stop();};
+ Disposed+=(s,e)=>{outside.Dispose();popup.Dispose();};
+ var trayMenu=new ContextMenuStrip();
+ string off=Path.Combine(data,"foreground-off.txt");
+ listening=!File.Exists(off);
+ var access=new ToolStripMenuItem("识别前台生成状态和最新回复"){Checked=listening,CheckOnClick=true};
+ access.CheckedChanged+=(s,e)=>{
+  listening=access.Checked;PauseView();RefreshMood();
+  try{Directory.CreateDirectory(data);if(listening){if(File.Exists(off))File.Delete(off);}else File.WriteAllText(off,"off");}catch(IOException){}catch(UnauthorizedAccessException){}
+ };
+ trayMenu.Items.Add(access);
+ var model=new ToolStripMenuItem("让模型选择表情（实验）"){Checked=ModelEnabled(),CheckOnClick=true};
+ model.Click+=(sender,args)=>{
+  try{Directory.CreateDirectory(data);if(model.Checked)File.Delete(aiOff);else File.WriteAllText(aiOff,"off");}
+  catch(IOException){}catch(UnauthorizedAccessException){}
+  model.Checked=ModelEnabled();RefreshMood();
+ };
+ trayMenu.Items.Add(model);
+ trayMenu.Items.Add("隐藏 / 恢复",null,(s,e)=>Toggle());
+ trayMenu.Items.Add("退出",null,(s,e)=>Application.Exit());
+ tray.ContextMenuStrip=trayMenu;
+ }
+ void OpenPicker(){
+ if(!active||hidden)return;
+ if(popup.Visible){popup.Hide();return;}
+ var area=Screen.FromRectangle(Bounds).WorkingArea;
+ int x=Math.Max(area.Left,Math.Min(Right-pad-popup.Width,area.Right-popup.Width));
+ int y=Bottom-pad+6;
+ if(y+popup.Height>area.Bottom){
+ if(Top+pad-6-popup.Height>=area.Top)y=Top+pad-6-popup.Height;
+ else {y=Math.Max(area.Top,area.Bottom-popup.Height);
+ if(Left-popup.Width>=area.Left)x=Left-popup.Width;else if(Right+popup.Width<=area.Right)x=Right;}
+ }
+ popup.Location=new Point(x,y);picker.Invalidate();popup.Show(this);popup.Activate();Render();
+ }
+ Bitmap Frame(){
+ var img=new Bitmap(Width,Height,PixelFormat.Format32bppPArgb);
+ using(var g=Graphics.FromImage(img)){
+ g.TranslateTransform(pad,pad);g.SmoothingMode=SmoothingMode.AntiAlias;
+ int d=diameter;float u=d/108f;
+ RectangleF r=new RectangleF(1*u,116*u,75*u,26*u);
+ for(int j=8;j>0;j--){
+ float q=j*u;
+ using(var b=new SolidBrush(Color.FromArgb(2+(8-j),57,43,94))){
+ g.FillEllipse(b,-q,3*u-q,d+2*q,d+2*q);
+ var sh=r;sh.Offset(0,2*u);sh.Inflate(q*.65f,q*.65f);
+ using(var shape=Pill(sh))g.FillPath(b,shape);
+ }}
+ using(var b=new SolidBrush(Color.FromArgb(255,253,251,255)))g.FillEllipse(b,-1.6f*u,-1.6f*u,d+3.2f*u,d+3.2f*u);
  DrawFace(g,mood,d);
- var r=new Rectangle(d/6,d+4,d*2/3,Height-d-5);
- g.SmoothingMode=SmoothingMode.AntiAlias;
- using(var p=new GraphicsPath()){
- p.AddArc(r.Left,r.Top,r.Height,r.Height,90,180);
- p.AddArc(r.Right-r.Height,r.Top,r.Height,r.Height,270,180);p.CloseFigure();
- g.FillPath(Brushes.Lavender,p);
+ if(hover||grip!=0){DrawGrip(g,-1);DrawGrip(g,1);}
+ if(tapped){Star(g,94*u,14*u,8*u,Color.White);Star(g,94*u,14*u,5.8f*u,Color.FromArgb(238,167,76));Star(g,103*u,26*u,3*u,Color.FromArgb(173,147,229));}
+ using(var shape=Pill(r))
+ using(var fill=new LinearGradientBrush(r,Color.FromArgb(255,254,252,255),Color.FromArgb(255,240,236,253),90f))
+ using(var pen=new Pen(Color.FromArgb(213,205,233),u*.85f)){g.FillPath(fill,shape);g.DrawPath(pen,shape);}
+ Color accent=Color.FromArgb(156,138,196);
+ Star(g,14*u,129*u,2.5f*u,accent);Star(g,63*u,129*u,2.5f*u,accent);
+ var button=ButtonBox();
+ bool expanded=overMenu||popup.Visible;
+ using(var fill=new SolidBrush(expanded?Color.FromArgb(116,89,172):Color.FromArgb(246,243,255)))
+ using(var edge=new Pen(Color.FromArgb(206,196,230),u))
+ using(var dot=new SolidBrush(expanded?Color.White:Color.FromArgb(98,77,146))){
+ g.FillEllipse(fill,button);g.DrawEllipse(edge,button);
+ for(int j=-1;j<=1;j++)g.FillEllipse(dot,(92.55f+5.2f*j)*u,127.55f*u,2.9f*u,2.9f*u);
  }
- using(var f=new Font("Microsoft YaHei UI",d*.116f,FontStyle.Bold,GraphicsUnit.Pixel))
- TextRenderer.DrawText(g,labels[mood],f,r,Color.FromArgb(69,55,98),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+ g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+ using(var f=new Font("Microsoft YaHei UI",12.5f*u,FontStyle.Bold,GraphicsUnit.Pixel))
+ using(var b=new SolidBrush(Color.FromArgb(76,60,106)))
+ using(var fmt=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center})
+ g.DrawString(grip!=0&&dragging?percent+"%":labels[mood],f,b,r,fmt);
  }
- void Toggle(){hidden=!hidden;if(hidden)Hide();ticks=0;}
+ return img;
+ }
+ void Render(){
+ if(!active||hidden||IsDisposed||!IsHandleCreated)return;
+ using(var img=Frame()){
+ var dc=CreateCompatibleDC(IntPtr.Zero);var bmp=img.GetHbitmap(Color.FromArgb(0));var old=SelectObject(dc,bmp);
+ try{
+ var loc=Location;var sz=Size;var origin=Point.Empty;var blend=new Blend{alpha=255,format=1};
+ if(!UpdateLayeredWindow(Handle,IntPtr.Zero,ref loc,ref sz,dc,ref origin,0,ref blend,2))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+ }finally{SelectObject(dc,old);DeleteObject(bmp);DeleteDC(dc);}
+ }}
+ protected override void OnShown(EventArgs e){base.OnShown(e);Render();}
+ [DllImport("user32.dll")]static extern bool IsIconic(IntPtr hwnd);
+ [DllImport("dwmapi.dll")]static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int value,int size);
+ IntPtr lastHost,trayHost;
+ static bool VisibleHost(IntPtr h,out Rectangle area){
+ area=Rectangle.Empty;
+ if(h==IntPtr.Zero||!IsWindowVisible(h)||IsIconic(h))return false;
+ Box r;if(!GetWindowRect(h,out r)||r.r-r.l<320||r.b-r.t<200)return false;
+ try{
+ int cloak;
+ if(DwmGetWindowAttribute(h,14,out cloak,4)==0&&cloak!=0)return false;
+ int pid;GetWindowThreadProcessId(h,out pid);
+ using(var proc=Process.GetProcessById(pid)){
+ if(!Regex.IsMatch(proc.ProcessName,"^(ChatGPT|Codex|ChatGPT Desktop)$",RegexOptions.IgnoreCase))return false;
+ }
+ area=Rectangle.FromLTRB(r.l,r.t,r.r,r.b);
+ return area.IntersectsWith(Screen.FromRectangle(area).Bounds);
+ }catch{return false;}
+ }
+ void Withdraw(){
+ PauseView();
+ if(popup.Visible)popup.Hide();
+ if(pressed)FinishDrag(false);
+ hover=overMenu=menuPress=false;
+ if(Visible||IsWindowVisible(Handle))Hide();
+ lastHost=IntPtr.Zero;
+ }
+ void Toggle(){if(!active)return;hidden=!hidden;if(hidden)Withdraw();else Tick(null,null);}
+ void ShowAvatar(){
+ if(!Visible){Show();Render();}if(!IsWindowVisible(Handle)){ShowWindow(Handle,4);Render();}
+ RefreshMood();
+ }
  void Tick(object sender,EventArgs args){
- if(hidden)return;
- var h=GetForegroundWindow();int pid;GetWindowThreadProcessId(h,out pid);
- if(h==Handle||pid==Process.GetCurrentProcess().Id)return;
- Box r;
- try{using(var proc=Process.GetProcessById(pid)){
- if(!Regex.IsMatch(proc.ProcessName,"^(ChatGPT|Codex|ChatGPT Desktop)$",RegexOptions.IgnoreCase)||!GetWindowRect(h,out r)||r.r-r.l<390){Hide();return;}
- }}catch{Hide();return;}
- Location=new Point(r.r-Width-40,r.t+100);
- if(!Visible)Show();
- if(manual>=0)return;
- try{int i=int.Parse(File.ReadAllText(statePath));if(i>=0&&i<9&&i!=mood){mood=i;Invalidate();}tray.Text="白龙 · 自动 · "+labels[mood];}catch{}
+ SyncSwitch(++poll%15==0);
+ if(!active){
+ if(++offTicks%20==0&&(!DesktopRunning()||!File.Exists(Path.Combine(root,"plugin.json"))))Application.Exit();
+ return;
  }
+ Follow(GetForegroundWindow());
+ }
+ void Follow(IntPtr h){
+ if(!active)return;
+ if(tray.Visible&&trayHost!=IntPtr.Zero&&!IsWindowVisible(trayHost)){
+ tray.Visible=false;trayHost=IntPtr.Zero;
+ }
+ int pid;
+ GetWindowThreadProcessId(h,out pid);
+ if(h!=IntPtr.Zero&&pid==ownPid&&(popup.Visible||pressed||h==Handle))h=lastHost;
+ Rectangle area;
+ if(!VisibleHost(h,out area)){Withdraw();return;}
+ lastHost=trayHost=h;
+ if(!tray.Visible)tray.Visible=true;
+ if(hidden)return;
+ if(pressed)return;
+ if(placed){
+ var work=Screen.FromRectangle(Bounds).WorkingArea;
+ if(!work.Contains(Bounds))Location=Constrain(Location,work);
+ }else Place(area);
+ ShowAvatar();Scan(h,area);
+ }
+ static int ownPid=Process.GetCurrentProcess().Id;
  Dragon(){
  FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;DoubleBuffered=true;
- BackColor=TransparencyKey=Color.Lime;StartPosition=FormStartPosition.Manual;
+ StartPosition=FormStartPosition.Manual;
  int d;using(var g=CreateGraphics())d=(int)(108*g.DpiX/96);
- ClientSize=new Size(d,d+d/4+6);
- var menu=new ContextMenuStrip();
- menu.Items.Add("自动识别",null,(s,e)=>{manual=-1;hidden=false;ticks=0;});
- for(int j=0;j<9;j++){int i=j;menu.Items.Add(labels[j],null,(s,e)=>{manual=mood=i;hidden=false;Invalidate();tray.Text="龙娘 · 手动 · "+labels[i];});}
- menu.Items.Add("隐藏 / 恢复",null,(s,e)=>Toggle());
- menu.Items.Add("退出",null,(s,e)=>Application.Exit());
- ContextMenuStrip=tray.ContextMenuStrip=menu;
- MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Toggle();};
+ normal=d;int saved=100;
+ try{int value;if(int.TryParse(File.ReadAllText(scaleFile),out value))saved=value;}
+ catch(IOException){}catch(UnauthorizedAccessException){}
+ SetScale(saved);
+ RestorePosition();
+ Cursor=Cursors.Hand;
+ BuildMenu();
+ feedback.Tick+=(s,e)=>{feedback.Stop();tapped=false;Render();};
  tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Toggle();};
- tray.Icon=SystemIcons.Information;tray.Text="龙娘 · 等待 ChatGPT 窗口";tray.Visible=true;
+ tray.Icon=SystemIcons.Information;tray.Text="白龙 · 已启用";tray.Visible=false;
  for(int i=0;i<9;i++)faces[i]=Image.FromFile(Path.Combine(root,"face"+i+".png"));
- timer.Tick+=Tick;blink.Tick+=(s,e)=>{closed=!closed;blink.Interval=closed?145:rand.Next(2800,6200);if(Visible)Invalidate();};
+ timer.Tick+=Tick;blink.Tick+=(s,e)=>{closed=!closed;blink.Interval=closed?145:rand.Next(2800,6200);if(Visible)Render();};
+ }
+ // Close only a verified previous installation's own Windows Forms windows on upgrade.
+ delegate bool WindowVisitor(IntPtr hwnd,IntPtr arg);
+ [DllImport("user32.dll")] static extern bool EnumThreadWindows(int id,WindowVisitor cb,IntPtr arg);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder name,int count);
+ [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,uint msg,IntPtr wp,IntPtr lp);
+ static void RetirePrevious(){
+ string parent=Path.Combine(codexHome,@"plugins\cache\dragon-local\dragon-avatar");
+ foreach(var p in Process.GetProcessesByName("Dragon"))using(p){
+ try{
+ if(p.Id==ownPid||p.SessionId!=Process.GetCurrentProcess().SessionId)continue;
+ string exe=p.MainModule.FileName;
+ if(!Array.Exists(new[]{"1.1.0","1.2.0","1.3.0","1.4.0","1.5.0","1.6.0","1.7.0","1.8.0","1.9.0","1.10.0"},v=>string.Equals(exe,Path.Combine(parent,v,"Dragon.exe"),StringComparison.OrdinalIgnoreCase)))continue;
+ foreach(ProcessThread t in p.Threads)EnumThreadWindows(t.Id,(hwnd,arg)=>{
+ var cls=new System.Text.StringBuilder(256);GetClassName(hwnd,cls,256);
+ int pid;GetWindowThreadProcessId(hwnd,out pid);
+ if(pid==p.Id&&cls.ToString().StartsWith("WindowsForms10.Window."))PostMessage(hwnd,0x10,IntPtr.Zero,IntPtr.Zero);
+ return true;},IntPtr.Zero);
+ }catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+ }
  }
  [STAThread] static int Main(string[] args){
- bool owner;using(var mutex=new System.Threading.Mutex(true,"Local\\DragonAvatarCodexV1",out owner)){
+ if(args.Length==1&&args[0]=="--mcp")return Serve();
+ bool owner;using(var mutex=new System.Threading.Mutex(true,instanceName,out owner)){
+ if(args.Length>0&&args[0]=="upgrade")RetirePrevious();
  if(!owner)return 0;
  SetProcessDPIAware();Application.EnableVisualStyles();
  using(var w=new Dragon()){
- if(args.Length>0 && args[0]=="test"){
+ if(args.Length>0 && args[0]=="check"){
+ w.SyncSwitch(true);if(!w.active)return 18;
+ w.Pin();w.Show();w.ShowAvatar();w.Render();w.mood=2;
+ using(var a=w.Frame())a.Save("avatar.png",ImageFormat.Png);
+ if(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DRAGON_TEST_DIR")))return 19;
+ w.ResetPosition();
+ var click=new MouseEventArgs(MouseButtons.Left,1,55,55,0);
+ w.OnMouseDown(click);w.OnMouseMove(new MouseEventArgs(MouseButtons.Left,0,56,56,0));w.OnMouseUp(click);
+ if(!w.tapped||!w.closed||w.hidden||!IsWindowVisible(w.Handle))return 20;
+ using(var a=w.Frame())a.Save("tap.png",ImageFormat.Png);
+ w.tapped=false;Point target=new Point(w.Left-100,w.Top+60);
+ w.OnMouseDown(click);w.OnMouseMove(new MouseEventArgs(MouseButtons.Left,0,-45,115,0));w.OnMouseUp(click);
+ w.ShowAvatar();w.Pin();if(!w.placed||w.tapped||w.Location!=target)return 21;
+ w.Toggle();if(IsWindowVisible(w.Handle))return 22;w.Toggle();w.ShowAvatar();if(!IsWindowVisible(w.Handle))return 23;
+ if(w.Location!=target)return 24;
+ w.placed=false;w.Pin();w.RestorePosition();if(!w.placed||w.Location!=target)return 25;
+ w.ResetPosition();w.RestorePosition();if(w.placed||w.Location==target)return 26;
+ w.closed=false;w.OnMouseEnter(EventArgs.Empty);
+ using(var a=w.Frame())a.Save("handles.png",ImageFormat.Png);
+ foreach(int side in new[]{-1,1}){
+ w.Location=new Point(300,200);w.placed=true;
+ foreach(int delta in new[]{65,900,-900}){
+ Point c=w.GripPoint(side);
+ var downEvent=new MouseEventArgs(MouseButtons.Left,1,c.X,c.Y,0);
+ w.OnMouseDown(downEvent);
+ w.OnMouseMove(new MouseEventArgs(MouseButtons.Left,0,c.X+side*delta,c.Y+delta,0));
+ if(w.grip!=side||!w.dragging||w.tapped)return 27;
+ if(delta==65)using(var a=w.Frame())a.Save("resizing.png",ImageFormat.Png);
+ w.OnMouseUp(downEvent);
+ if(delta==65&&w.percent<=100||delta==900&&w.percent!=220||delta==-900&&w.percent!=60)return 28;
+ if(w.grip!=0||w.dragging||!Screen.FromRectangle(w.Bounds).WorkingArea.Contains(w.Bounds))return 29;
+ }
+ using(var other=new Dragon()){if(other.percent!=60||other.Location!=w.Location)return 30;other.tray.Dispose();}
+ w.ResetScale();if(w.percent!=100||w.diameter!=w.normal)return 31;
+ }
+ w.OnMouseLeave(EventArgs.Empty);w.ResetPosition();
+ w.mood=4;
+ using(var img=w.Frame())img.Save("button.png",ImageFormat.Png);
+ using(var img=new Bitmap(w.picker.Width,w.picker.Height)){
+ using(var gfx=Graphics.FromImage(img))w.picker.PaintMenu(gfx);
+ img.Save("menu.png",ImageFormat.Png);}
+ var box=w.ButtonBox();var button=new MouseEventArgs(MouseButtons.Left,1,w.pad+(int)(box.X+box.Width/2),w.pad+(int)(box.Y+box.Height/2),0);
+ w.OnMouseDown(button);w.OnMouseUp(button);Application.DoEvents();
+ if(!w.popup.Visible||w.pressed||w.picker.Size!=w.popup.Size)return 38;
+ if(w.picker.Bounds!=w.popup.ClientRectangle||w.popup.AutoScroll)return 42;
+ using(var snap=new Bitmap(w.popup.Width,w.popup.Height)){w.popup.DrawToBitmap(snap,w.popup.ClientRectangle);snap.Save("actual.png",ImageFormat.Png);}
+ w.picker.TestClick(w.picker.Width/2,w.picker.Height-4);
+ if(!w.popup.Visible||w.manual>=0)return 43;
+ w.picker.TestClick(w.picker.Width*188/232,w.picker.Height*155/326);
+ if(w.manual!=5||w.popup.Visible)return 39;
+ w.previewEnds=DateTime.UtcNow.AddSeconds(-1);w.RefreshMood();if(w.manual!=-1)return 44;
+ w.OpenPicker();Application.DoEvents();w.popup.TestEscape();if(w.popup.Visible)return 45;
+ w.OnMouseUp(new MouseEventArgs(MouseButtons.Right,1,55,55,0));Application.DoEvents();
+ if(!w.popup.Visible)return 46;
+ w.popup.TestDeactivate();if(w.popup.Visible)return 47;
+ w.Choose(9);if(w.manual!=-1)return 40;
+ w.view=ReplyView.Thinking;w.RefreshMood();if(w.mood!=4)return 65;
+ w.view=5;w.RefreshMood();if(w.mood!=5)return 66;
+ w.PauseView();
+ w.lastHost=IntPtr.Zero;w.Follow(IntPtr.Zero);if(IsWindowVisible(w.Handle))return 41;
+ w.ShowAvatar();
+ Environment.SetEnvironmentVariable("DRAGON_TEST","1");
+ w.closed=false;
+ React("{\"hook_event_name\":\"UserPromptSubmit\",\"turn_id\":\"A\",\"prompt\":\"太棒了\"}");
+ w.RefreshMood();if(!w.busy||w.mood!=4)return 32;
+ using(var a=w.Frame())a.Save("thinking.png",ImageFormat.Png);
+ React("{\"hook_event_name\":\"Stop\",\"turn_id\":\"B\",\"last_assistant_message\":\"抱歉\"}");
+ w.RefreshMood();if(w.mood!=4)return 33;
+ React("{\"hook_event_name\":\"Stop\",\"turn_id\":\"A\",\"last_assistant_message\":\"抱歉\"}");
+ w.RefreshMood();if(w.busy||w.mood!=1)return 34;
+ w.view=0;w.RefreshMood();if(w.mood!=1)return 70;
+ File.SetLastWriteTimeUtc(statePath,DateTime.UtcNow.AddSeconds(-25));
+ w.RefreshMood();if(w.mood!=0)return 71;
+ File.WriteAllText(statePath,"1|model");w.view=5;w.RefreshMood();if(w.mood!=1||!w.fromModel)return 81;
+ w.view=ReplyView.Thinking;w.RefreshMood();if(w.mood!=4)return 82;
+ File.SetLastWriteTimeUtc(statePath,DateTime.UtcNow.AddSeconds(-21));w.view=5;w.RefreshMood();if(w.mood!=5||w.fromModel)return 83;
+ w.view=0;
+ React("{\"hook_event_name\":\"UserPromptSubmit\",\"turn_id\":\"C\",\"prompt\":\"我今天很累\"}");
+ w.RefreshMood();if(w.mood!=4)return 72;
+ React("{\"hook_event_name\":\"Stop\",\"turn_id\":\"C\",\"last_assistant_message\":\"好的。\"}");
+ w.RefreshMood();if(w.mood!=2)return 73;
+ w.view=5;w.RefreshMood();if(w.mood!=5)return 74;
+ w.view=0;
+ w.manual=7;React("{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"今天很急需帮助\"}");
+ w.RefreshMood();if(w.mood!=4)return 35;
+ w.view=ReplyView.Waiting;w.RefreshMood();if(w.mood!=6)return 84;
+ w.view=ReplyView.Thinking;w.RefreshMood();if(w.mood!=4)return 85;
+ w.view=0;
+ React("{\"hook_event_name\":\"Interrupt\"}");w.RefreshMood();if(w.mood!=0||w.busy)return 36;
+ w.manual=-1;w.RefreshMood();if(w.mood!=0)return 37;
+ React("{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"做出急切的样子\"}");
+ w.RefreshMood();if(w.mood!=4)return 86;
+ React("{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"好的\"}");
+ w.view=5;w.RefreshMood();if(w.mood!=3||!w.fromRequest)return 87;
+ React("{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"继续吧\"}");
+ React("{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"请先登录 GitHub，我才能继续。\"}");
+ w.RefreshMood();if(w.mood!=6||!w.fromAction)return 88;
+ w.Close();
+ }else if(args.Length>0 && args[0]=="test"){
  string[] cases={"你好","我说错了","今天很难受","赶紧帮忙","为什么","成功了","没看懂","加油","喜欢你"};
  for(int i=0;i<9;i++){
  if(Mood(cases[i])!=i)return i+1;
  w.closed=true;using(var img=new Bitmap(320,320)){using(var g=Graphics.FromImage(img))w.DrawFace(g,i,320);img.Save("blink"+i+".png",System.Drawing.Imaging.ImageFormat.Png);}
  }
- }else{w.blink.Start();w.timer.Start();Application.Run();}
+ }else{
+ w.Pin();w.SyncSwitch(true);
+ if(!w.active){w.tray.Dispose();return 0;}
+ w.FormClosed+=(s,e)=>Application.ExitThread();
+ w.timer.Start();Application.Run();
+ }
  w.tray.Dispose();
  }return 0;}
  }
 }
+
+
+
+
