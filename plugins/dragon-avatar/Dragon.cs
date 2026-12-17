@@ -94,7 +94,7 @@ public class Dragon:Form{
  if(!System.Threading.Mutex.TryOpenExisting(instanceName,out m))return false;
  m.Dispose();return true;
  }
- const string instanceName="Local\\DragonAvatarCodexV1125";
+ const string instanceName="Local\\DragonAvatarCodexV1126";
  static string TurnKey(object value){
  if(value==null||string.IsNullOrEmpty(value.ToString()))return "-";
  using(var sha=System.Security.Cryptography.SHA256.Create())
@@ -159,7 +159,7 @@ public class Dragon:Form{
   if(method=="initialize"){
    string v=Get(p,"protocolVersion");
    if(v!="2025-11-25"&&v!="2025-06-18"&&v!="2025-03-26"&&v!="2024-11-05")v="2025-11-25";
-   return new{protocolVersion=v,capabilities=new{tools=new{}},serverInfo=new{name="dragon-avatar",version="1.12.5"}};
+   return new{protocolVersion=v,capabilities=new{tools=new{}},serverInfo=new{name="dragon-avatar",version="1.12.6"}};
   }
   if(method=="ping")return new Map();
   if(method=="tools/list")return new{tools=new[]{new{
@@ -197,7 +197,7 @@ public class Dragon:Form{
   try{
    if(DateTime.UtcNow-File.GetLastWriteTimeUtc(toolsPath)>TimeSpan.FromMinutes(30))return new string[0];
    string[] lines=File.ReadAllLines(toolsPath);
-   if(lines.Length>1&&lines[0]==key)return lines;
+   if(lines.Length>1&&(key==null||lines[0]==key))return lines;
   }catch(IOException){}catch(UnauthorizedAccessException){}
   return new string[0];
  }
@@ -206,7 +206,13 @@ public class Dragon:Form{
   if(name.EndsWith("set_dragon_emotion",StringComparison.OrdinalIgnoreCase))return;
   string[] state=ReadMood();
   string key=TurnKey(Get(obj,"turn_id"));
-  if(state.Length<2||state[0]!="busy"||(key!="-"&&state[1]!="-"&&state[1]!=key))return;
+  bool paired=state.Length>=2&&state[0]=="busy"&&DateTime.UtcNow-File.GetLastWriteTimeUtc(statePath)<TimeSpan.FromHours(3);
+  if(paired&&key!="-"&&state[1]!="-"&&state[1]!=key)return;
+  if(!paired){
+   if(!start&&!File.Exists(toolsPath))return;
+   Directory.CreateDirectory(data);
+   state=new[]{"tool",key};
+  }
   var lines=new System.Collections.Generic.List<string>(ActiveCalls(state[1]));
   if(lines.Count==0)lines.Add(state[1]);
   string id=TurnKey(Get(obj,"tool_use_id")??Get(obj,"call_id")??name);
@@ -350,8 +356,23 @@ public class Dragon:Form{
   public static int Activity(string label){
    string s=(label??"").Trim();
    if(Regex.IsMatch(s,@"^(正在思考|思考中|Thinking)(?:[.…\s]*|[（(]\d+.*)$",RegexOptions.IgnoreCase))return Thinking;
-   if(Regex.IsMatch(s,@"^(正在(?:工作|搜索|检索|浏览|上网|联网|绘制图片|查阅|访问网页|绘图|画图|创建图像|创建图片|生成图像|生成图片|生成图表|编辑图像|编写代码|写代码|运行代码|执行代码|运行命令|执行命令|运行脚本|编辑文件|修改文件|调用工具)|搜索中|绘图中|代码执行中|Working\b|Searching\b|Browsing\b|Creating (?:an? )?image|Generating (?:an? )?image|(?:Writing|Running|Executing|Editing) (?:a |the )?(?:code|command|script|file)|Using (?:a )?tool)",RegexOptions.IgnoreCase))return Working;
+   if(Regex.IsMatch(s,@"^(正在(?:使用工具|使用浏览器|调用插件|运行工具|调用函数|使用\s*\d+\s*个工具|运行\s*\d+\s*条命令|读取文件|检查文件|查找文件|分析图片|执行工具|使用终端|工作|搜索|检索|浏览|上网|联网|绘制图片|查阅|访问网页|绘图|画图|创建图像|创建图片|生成图像|生成图片|生成图表|编辑图像|编写代码|写代码|运行代码|执行代码|运行命令|执行命令|运行脚本|编辑文件|修改文件|调用工具)|搜索中|绘图中|代码执行中|Working\b|Searching\b|Browsing\b|Creating (?:an? )?image|Generating (?:an? )?image|(?:Writing|Running|Executing|Editing) (?:a |the )?(?:code|command|script|file)|Running (?:a )?tool|Using (?:a |the |\d+ )?tools?|Executing commands?)",RegexOptions.IgnoreCase))return Working;
    return Idle;
+  }
+  bool ToolIndicator(UA.IUIAutomationElement main,UA.IUIAutomationElement footer){
+   var controls=ui.CreateOrConditionFromArray(new[]{Eq(Role,"status"),Eq(Role,"progressbar"),Eq(Kind,50012),Eq(Kind,Button),Eq(Kind,Text)});
+   var all=main.FindAll(Below,Both(controls,Eq(Offscreen,false)));
+   int limit=footer==null?bounds.Top:footer.CurrentBoundingRectangle.bottom;
+   int count=all.Length;
+   for(int n=count-1;n>=0&&n>=count-40&&allowed();n--){
+    var el=all.GetElement(n);
+    if(!Visible(el)||el.CurrentBoundingRectangle.top<limit)continue;
+    string label=el.CurrentName;
+    if(String.IsNullOrEmpty(label)||label.Length>128)continue;
+    if(el.CurrentControlType==Text&&!label.StartsWith("正在")&&!label.EndsWith("…")&&!label.EndsWith("..."))continue;
+    if(Activity(label)==Working)return true;
+   }
+   return false;
   }
   public int Observe(IntPtr handle){
    if(!allowed())return Missing;
@@ -367,13 +388,14 @@ public class Dragon:Form{
    var live=Last(main,Eq(Role,"status"));
    if(live!=null){
     int activity=Activity(live.CurrentName);
-    if(activity!=Idle)return activity;
+    if(activity==Working||(!generating&&activity==Thinking))return activity;
    }
    var thinking=Both(ui.CreateOrConditionFromArray(new[]{Eq(Kind,Text),Eq(Role,"status"),Eq(Kind,Button)}),
        ActivityNames("正在思考","正在思考…","正在思考...","思考中","思考中…","正在生成","正在生成…","正在工作","正在工作…","正在搜索","正在搜索网页","正在搜索网络","正在搜索互联网","正在联网搜索","正在浏览","正在写代码","正在绘制图片","正在运行脚本","正在修改文件","Creating an image","Generating an image","Executing code","Running a command","正在搜索网络","正在浏览网页","正在生成图片","正在创建图片","正在生成图像","正在创建图像","正在绘图","正在编写代码","正在运行代码","正在执行代码","正在执行命令","正在运行命令","正在编辑文件","正在调用工具","Searching the web","Creating image","Generating image","Writing code","Running code","Running command","Working","Thinking","Thinking...","Thinking…","Working…","Generating…"));
    var status=Last(main,thinking);
    var actions=Both(Eq(Kind,Button),Names("点赞","点踩","顶","踩","喜欢","不喜欢","好评","差评","好回答","差回答","回复不错","回复不好","好的回答","不好的回答","有帮助","没有帮助","给此回复点赞","给此回复点踩","喜欢此回复","不喜欢此回复","赞同","不赞同","回答得好","回答得不好","复制回复","复制回答","复制响应","重新生成","Good response","Bad response","Good answer","Bad answer","Like response","Dislike response","Copy response","Copy answer","Regenerate","Read aloud","朗读"));
    var footer=Last(main,actions);
+   if(generating&&ToolIndicator(main,footer))return Working;
    if(status==null){
     var copy=Last(main,Both(Eq(Kind,Button),Names("复制","Copy")));
     if(copy!=null&&allowed()&&(footer==null||copy.CurrentBoundingRectangle.top>footer.CurrentBoundingRectangle.bottom)){
@@ -403,11 +425,12 @@ public class Dragon:Form{
   if(watched!=IntPtr.Zero){watched=IntPtr.Zero;viewEpoch++;}
   view=ReplyView.Missing;quiet=0;nextScan=DateTime.MinValue;
  }
+ int foundDelay(){return busy?300:570;}
  void Scan(IntPtr h,Rectangle area){
   if(!listening||h==IntPtr.Zero||h!=GetForegroundWindow()||popup.Visible||!Visible)return;
   if(watched!=h){PauseView();watched=h;}
   if(scanning||DateTime.UtcNow<nextScan)return;
-  int epoch=viewEpoch;scanning=true;nextScan=DateTime.UtcNow.AddMilliseconds(570);
+  int epoch=viewEpoch;scanning=true;nextScan=DateTime.UtcNow.AddMilliseconds(foundDelay());
   System.Threading.ThreadPool.QueueUserWorkItem(_=>{
    int found=ReplyView.Missing;
    Func<bool> ok=()=>listening&&epoch==viewEpoch&&h==GetForegroundWindow()&&IsWindowVisible(h)&&!IsIconic(h);
@@ -428,7 +451,8 @@ public class Dragon:Form{
  void RefreshMood(){
  string[] state=ReadMood();
  busy=view==ReplyView.Working||view==ReplyView.Thinking||(state[0]=="busy"&&DateTime.UtcNow-File.GetLastWriteTimeUtc(statePath)<TimeSpan.FromHours(3));
- working=view==ReplyView.Working||busy&&state.Length>=2&&state[0]=="busy"&&ActiveCalls(state[1]).Length>1;
+ working=view==ReplyView.Working||ActiveCalls(state.Length>=2&&state[0]=="busy"?state[1]:null).Length>1;
+ busy=busy||working;
  int pick=0;
  bool oldModel=fromModel;
  bool fresh=!busy&&state.Length==2&&DateTime.UtcNow-File.GetLastWriteTimeUtc(statePath)<TimeSpan.FromSeconds(20);
@@ -1001,7 +1025,7 @@ public class Dragon:Form{
  try{
  if(p.Id==ownPid||p.SessionId!=Process.GetCurrentProcess().SessionId)continue;
  string exe=p.MainModule.FileName;
- if(!Array.Exists(new[]{"1.1.0","1.2.0","1.3.0","1.4.0","1.5.0","1.6.0","1.7.0","1.8.0","1.9.0","1.10.0","1.11.0","1.12.0","1.12.1","1.12.2","1.12.3","1.12.4"},v=>string.Equals(exe,Path.Combine(parent,v,"Dragon.exe"),StringComparison.OrdinalIgnoreCase)))continue;
+ if(!Array.Exists(new[]{"1.1.0","1.2.0","1.3.0","1.4.0","1.5.0","1.6.0","1.7.0","1.8.0","1.9.0","1.10.0","1.11.0","1.12.0","1.12.1","1.12.2","1.12.3","1.12.4","1.12.5"},v=>string.Equals(exe,Path.Combine(parent,v,"Dragon.exe"),StringComparison.OrdinalIgnoreCase)))continue;
  foreach(ProcessThread t in p.Threads)EnumThreadWindows(t.Id,(hwnd,arg)=>{
  var cls=new System.Text.StringBuilder(256);GetClassName(hwnd,cls,256);
  int pid;GetWindowThreadProcessId(hwnd,out pid);
@@ -1085,7 +1109,11 @@ public class Dragon:Form{
  if(!w.popup.Visible)return 46;
  w.popup.TestDeactivate();if(w.popup.Visible)return 47;
  w.Choose(10);if(w.manual!=-1)return 40;
- foreach(string caption in new[]{"正在搜索网页…","正在生成图片","正在编写代码","正在执行命令","Searching the web","Creating an image","Running code"}){
+ React("{\"hook_event_name\":\"PreToolUse\",\"turn_id\":\"solo\",\"tool_use_id\":\"x\"}");
+ w.RefreshMood();if(w.mood!=9)return 101;
+ React("{\"hook_event_name\":\"PostToolUse\",\"turn_id\":\"solo\",\"tool_use_id\":\"x\"}");
+ w.RefreshMood();if(w.mood==9)return 102;
+ foreach(string caption in new[]{"正在使用工具：浏览器","正在运行 2 条命令","正在搜索网页…","正在生成图片","正在编写代码","正在执行命令","Searching the web","Creating an image","Running code"}){
  w.view=ReplyView.Activity(caption);w.RefreshMood();if(w.mood!=9)return 91;
  w.view=ReplyView.Activity("正在思考");w.RefreshMood();if(w.mood!=4)return 92;
 }
