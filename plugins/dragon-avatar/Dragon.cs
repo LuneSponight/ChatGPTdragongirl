@@ -14,6 +14,27 @@ public class Dragon:Form{
  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Box r);
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int n); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); struct Box{public int l,t,r,b;}
+ static readonly string[] locales={"zh-CN","zh-TW","en","ja"};
+ static readonly string[] nativeNames={"简体中文","繁體中文","English","日本語"};
+ static readonly string[][] strings={
+ "倾听|愧疚|关怀|急切|思考|开心|困惑|坚定|害羞|工作|表情|回到自动|重置布局|暂时隐藏|识别前台生成状态和最新回复|让模型选择表情（实验）|隐藏 / 恢复|退出|跟随系统|等你操作|界面工具|工具钩子|界面思考|指定表情|模型选择|自动识别|等待事件|生成中|已读回复|等待回复|等待界面|预览|白龙|已启用|龙娘表情与布局".Split('|'),
+ "傾聽|愧疚|關懷|急切|思考|開心|困惑|堅定|害羞|工作|表情|回到自動|重設版面|暫時隱藏|辨識前景生成狀態與最新回覆|讓模型選擇表情（實驗）|隱藏 / 還原|結束|跟隨系統|等你操作|介面工具|工具事件|介面思考|指定表情|模型選擇|自動辨識|等待事件|生成中|已讀回覆|等待回覆|等待介面|預覽|白龍|已啟用|白龍表情與版面".Split('|'),
+ "Listening|Sorry|Caring|Urgent|Thinking|Happy|Confused|Focused|Shy|Working|Faces|Auto|Reset layout|Hide|Detect activity and replies in the active window|Let the model pick expressions (experimental)|Hide / Show|Exit|System default|Your turn|Tool on screen|Tool event|Thinking|Requested|Model choice|Automatic|Awaiting event|Generating|Reply read|Awaiting reply|Waiting for UI|Preview|White Dragon|Enabled|Expressions and layout".Split('|'),
+ "聞き役|反省|気遣い|焦り|思考中|喜び|困惑|決意|照れ|作業中|表情|自動に戻す|配置を戻す|一時非表示|前面のウィンドウで生成状態と最新の返信を検出|モデルに表情を選ばせる（試験機能）|非表示 / 再表示|終了|システムに従う|操作待ち|ツール表示|ツール通知|思考中|指定の表情|モデル選択|自動認識|通知待ち|生成中|返信を確認|返信待ち|画面待ち|プレビュー|白竜|有効|表情と配置".Split('|')};
+ static int lang;
+ static string L(int n){return strings[lang][n];}
+ static int Locale(string code){
+  if(Regex.IsMatch(code,@"^zh-(TW|HK|MO|Hant)",RegexOptions.IgnoreCase))return 1;
+  if(code.StartsWith("zh",StringComparison.OrdinalIgnoreCase))return 0;
+  return code.StartsWith("ja",StringComparison.OrdinalIgnoreCase)?3:2;
+ }
+ static string preference="auto";
+ static void ReadLanguage(){
+  try{preference=File.ReadAllText(Path.Combine(data,"language.cfg")).Trim();}catch(IOException){}catch(UnauthorizedAccessException){}
+  if(Array.IndexOf(locales,preference)<0)preference="auto";
+  lang=Locale(preference=="auto"?System.Globalization.CultureInfo.CurrentUICulture.Name:preference);
+ }
+ static string FaceFont(){return new[]{"Microsoft YaHei UI","Microsoft JhengHei UI","Segoe UI","Yu Gothic UI"}[lang];}
  static string[] labels="倾听 愧疚 关怀 急切 思考 开心 困惑 坚定 害羞 工作".Split(' ');
  // Score distinct cues, not repetitions. Ignore code and explicit negation.
  static readonly string[] cues={
@@ -29,6 +50,14 @@ public class Dragon:Form{
  };
  static int RequestedFace(string text){
   if(string.IsNullOrWhiteSpace(text)||text.Length>100)return -1;
+  string cmd=text.Trim().TrimEnd('!','！','。','.','?','？');
+  for(int i=0;i<9;i++){
+   if(i==4)continue;
+   string en=strings[2][i];
+   if(Regex.IsMatch(cmd,@"^(?:please )?(?:look|be|act|show|switch to)(?: me)?(?: a)? (?:"+en+@"|"+new[]{"attentive","guilty","caring","urgent","","happy","confused","determined","shy"}[i]+@")(?: face| expression)?$",RegexOptions.IgnoreCase))return i;
+   if(Regex.IsMatch(cmd,@"^(?:請)?(?:做出|顯示|切換到|換成)"+strings[1][i]+@"(?:的)?(?:表情|樣子)?$")||Regex.IsMatch(cmd,@"^"+strings[3][i]+@"(?:の)?(?:表情|顔)(?:にして|をして|を見せて)$"))return i;
+  }
+  if(cmd=="笑って"||cmd=="嬉しそうな顔をして")return 5;
   var match=Regex.Match(text.Trim(),@"^(?:(?:请|你|给我|龙娘|能不能|可以|帮我|现在|白龙)[，, ]*)*(?:做出|摆出|露出|表现出|来|换成|切换到|显示|做|换)(?:一下|一个|个|一副)?[「“ ]*(倾听|愧疚|关怀|急切|开心|困惑|坚定|害羞)[」” ]*(?:的)?(?:样子|表情|脸|模式)?[呀吧嘛吗呢！!。？? ]*$");
   return match.Success?Array.IndexOf(labels,match.Groups[1].Value):-1;
  }
@@ -37,6 +66,7 @@ public class Dragon:Form{
   if(text.Length>3000)text=text.Substring(0,1200)+"\n"+text.Substring(text.Length-1800);
   text=Regex.Replace(text,@"(?s)\x60{3}.*?(?:\x60{3}|$)|\x60[^\x60\n]*\x60|[*_]", "");
   foreach(string part in Regex.Split(text,@"[。！？!?；;\r\n]+")){
+   if(Regex.IsMatch(part,@"請先登入|請你授權|等待你的指令|ログインしてください|承認してください|指示をお待ち"))return true;
    if(Regex.IsMatch(part,@"不用|无需|不必|不需要|不要|不再需要|不要求|举例|例如|示例|已经登录|已授权|已确认|无需等待"))continue;
    if(Regex.IsMatch(part,@"(?:请(?:你|您)?|需要(?:你|您)|等(?:待)?(?:你|您)|麻烦(?:你|您)?|由你|你得|你先|你来|需要用户)(?:先|来|手动|亲自|自己|重新|帮我|完成|进行|一下|点击|打开){0,3}(?:在[^，,]{1,20})?(?:先|手动|完成|点击|重新){0,2}(?:告诉我下一步(?:做什么|怎么做)|登录|登陆|扫码|授权|批准|接管|验证身份|完成验证|操作一下|选择|做出选择|确认(?:一下|后|是否|继续|授权|操作|执行|才能|我才|$)|执行(?:下面|这条|以下|命令)|运行(?:下面|这条|以下|命令)|点击(?:允许|确认|同意)|(?:给出|下达|发送|输入|发出|给我)(?:你的|下一步|下一条|新的|明确的|一个|一条)?(?:指令|命令))|(?:等|等待|收到)(?:你|您|用户)的?(?:下一步|下一条|明确)?(?:指令|命令|授权|批准|确认|选择)|(?:登录|授权|确认|扫码|操作)(?:完成|成功|好)?(?:以后|后|完)[，, ]*(?:请)?(?:告诉我|回复|说一声|我再|我就|我才能|点继续)|(?:是否|要不要|可以让我)(?:继续执行|允许我|授权我)|(?:please sign in|please log in|waiting for your (?:approval|instructions))",RegexOptions.IgnoreCase))return true;
   }
@@ -64,6 +94,10 @@ public class Dragon:Form{
  if(first<0)continue;
  int points=(i==4?1:i==7?4:i==1||i==8?9:7)+(first<42?3:0)+Math.Min(2,seen.Count-1);
  if(points>score){score=points;best=i;}
+ }
+ if(best==0){
+  string[] extra={"",@"sorry|apologi[sz]e|my mistake|抱歉|對不起|ごめん|すみません|申し訳",@"don't worry|take care|別擔心|辛苦了|大丈夫|無理しない",@"urgent|hurry|急需|趕快|急いで|至急","",@"thank you|great job|congratulations|well done|謝謝|成功了|ありがとう|やった|おめでとう",@"not sure|不確定|わかりません",@"keep going|let's try again|加油|頑張",@"blushing|害羞|照れ"};
+  for(int i=1;i<extra.Length;i++)if(extra[i]!=""&&Regex.IsMatch(s,@"(?<![a-z])(?:"+extra[i]+@")(?![a-z])",RegexOptions.IgnoreCase))return i;
  }
  return best;
  }
@@ -94,7 +128,7 @@ public class Dragon:Form{
  if(!System.Threading.Mutex.TryOpenExisting(instanceName,out m))return false;
  m.Dispose();return true;
  }
- const string instanceName="Local\\DragonAvatarCodexV11211";
+ const string instanceName="Local\\DragonAvatarCodexV1130";
  static string TurnKey(object value){
  if(value==null||string.IsNullOrEmpty(value.ToString()))return "-";
  using(var sha=System.Security.Cryptography.SHA256.Create())
@@ -159,7 +193,7 @@ public class Dragon:Form{
   if(method=="initialize"){
    string v=Get(p,"protocolVersion");
    if(v!="2025-11-25"&&v!="2025-06-18"&&v!="2025-03-26"&&v!="2024-11-05")v="2025-11-25";
-   return new{protocolVersion=v,capabilities=new{tools=new{}},serverInfo=new{name="dragon-avatar",version="1.12.11"}};
+   return new{protocolVersion=v,capabilities=new{tools=new{}},serverInfo=new{name="dragon-avatar",version="1.13.0"}};
   }
   if(method=="ping")return new Map();
   if(method=="tools/list")return new{tools=new[]{new{
@@ -363,8 +397,8 @@ public class Dragon:Form{
   }
   public static int Activity(string label){
    string s=(label??"").Trim();
-   if(Regex.IsMatch(s,@"^(正在思考|思考中|Thinking)(?:[.…\s]*|[（(]\d+.*)$",RegexOptions.IgnoreCase))return Thinking;
-   if(Regex.IsMatch(s,@"^(正在(?:使用工具|使用浏览器|调用插件|运行工具|调用函数|使用\s*\d+\s*个工具|运行\s*\d+\s*条命令|读取文件|检查文件|查找文件|分析图片|执行工具|使用终端|工作|搜索|检索|浏览|上网|联网|绘制图片|查阅|访问网页|绘图|画图|创建图像|创建图片|生成图像|生成图片|生成图表|编辑图像|编写代码|写代码|运行代码|执行代码|运行命令|执行命令|运行脚本|编辑文件|修改文件|调用工具)|搜索中|绘图中|代码执行中|Working\b|Searching\b|Browsing\b|Creating (?:an? )?image|Generating (?:an? )?image|(?:Writing|Running|Executing|Editing) (?:a |the )?(?:code|command|script|file)|Running (?:a )?tool|Using (?:a |the |\d+ )?tools?|Executing commands?)",RegexOptions.IgnoreCase))return Working;
+   if(Regex.IsMatch(s,@"^(正在思考|思考中|考え中|Thinking)(?:[.…\s]*|[（(]\d+.*)$",RegexOptions.IgnoreCase))return Thinking;
+   if(Regex.IsMatch(s,@"^(作業中|検索中|コードを実行中|画像を生成中|正在搜尋|正在執行|正在使用工具|正在(?:使用工具|使用浏览器|调用插件|运行工具|调用函数|使用\s*\d+\s*个工具|运行\s*\d+\s*条命令|读取文件|检查文件|查找文件|分析图片|执行工具|使用终端|工作|搜索|检索|浏览|上网|联网|绘制图片|查阅|访问网页|绘图|画图|创建图像|创建图片|生成图像|生成图片|生成图表|编辑图像|编写代码|写代码|运行代码|执行代码|运行命令|执行命令|运行脚本|编辑文件|修改文件|调用工具)|搜索中|绘图中|代码执行中|Working\b|Searching\b|Browsing\b|Creating (?:an? )?image|Generating (?:an? )?image|(?:Writing|Running|Executing|Editing) (?:a |the )?(?:code|command|script|file)|Running (?:a )?tool|Using (?:a |the |\d+ )?tools?|Executing commands?)",RegexOptions.IgnoreCase))return Working;
    return Idle;
   }
   public static int ToolRow(string label,string icon,bool active){
@@ -430,16 +464,16 @@ public class Dragon:Form{
    var doc=window.FindFirst(Below,Both(Eq(Kind,Document),Eq(Offscreen,false)))??window;
    var main=doc.FindFirst(Below,Eq(Role,"main"))??doc;
    var wait=Both(ui.CreateOrConditionFromArray(new[]{Eq(Role,"status"),Eq(Kind,Button),Eq(Role,"alert"),Eq(Role,"dialog")}),
-     Names("等待你的操作","等待用户操作","等待你的批准","等待批准","等待审批","需要你的操作","等待你的确认","需要你的确认","等待你登录","等待你的指令","请接管浏览器","接管浏览器","允许一次","本次允许","Waiting for approval","Awaiting approval","Waiting for your input","Waiting for you","Take over browser","Allow once"));
+     Names("承認待ち","許可する","等待你的核准","需要你的確認","等待你的操作","等待用户操作","等待你的批准","等待批准","等待审批","需要你的操作","等待你的确认","需要你的确认","等待你登录","等待你的指令","请接管浏览器","接管浏览器","允许一次","本次允许","Waiting for approval","Awaiting approval","Waiting for your input","Waiting for you","Take over browser","Allow once"));
    if(Last(doc,wait)!=null)return Waiting;
-   var stop=Both(Eq(Kind,Button),Names("停止生成","停止生成回复","停止生成回答","停止","停止回答","停止回复","停止流式传输","停止输出","停止任务","中断","中断任务","Stop","Stop generating","Stop streaming","Stop response","Stop generating response","Stop task","Interrupt","停止生成 (Esc)","停止生成（Esc）","Stop (Esc)"));
+   var stop=Both(Eq(Kind,Button),Names("生成を停止","停止する","停止產生","停止回覆","停止生成","停止生成回复","停止生成回答","停止","停止回答","停止回复","停止流式传输","停止输出","停止任务","中断","中断任务","Stop","Stop generating","Stop streaming","Stop response","Stop generating response","Stop task","Interrupt","停止生成 (Esc)","停止生成（Esc）","Stop (Esc)"));
    bool generating=Last(main,stop)!=null;
    var live=Last(main,Eq(Role,"status"));
 
    var thinking=Both(ui.CreateOrConditionFromArray(new[]{Eq(Kind,Text),Eq(Role,"status"),Eq(Kind,Button)}),
        ActivityNames("正在思考","正在思考…","正在思考...","思考中","思考中…","正在生成","正在生成…","正在工作","正在工作…","正在搜索","正在搜索网页","正在搜索网络","正在搜索互联网","正在联网搜索","正在浏览","正在写代码","正在绘制图片","正在运行脚本","正在修改文件","Creating an image","Generating an image","Executing code","Running a command","正在搜索网络","正在浏览网页","正在生成图片","正在创建图片","正在生成图像","正在创建图像","正在绘图","正在编写代码","正在运行代码","正在执行代码","正在执行命令","正在运行命令","正在编辑文件","正在调用工具","Searching the web","Creating image","Generating image","Writing code","Running code","Running command","Working","Thinking","Thinking...","Thinking…","Working…","Generating…"));
    var status=Last(main,thinking);
-   var explicitRow=Last(main,ActivityNames("正在思考","思考中","Thinking"));
+   var explicitRow=Last(main,ActivityNames("正在思考","思考中","考え中","Thinking"));
    if(explicitRow!=null&&(status==null||explicitRow.CurrentBoundingRectangle.top>=status.CurrentBoundingRectangle.top))status=explicitRow;
    var actions=Both(Eq(Kind,Button),Names("点赞","点踩","顶","踩","喜欢","不喜欢","好评","差评","好回答","差回答","回复不错","回复不好","好的回答","不好的回答","有帮助","没有帮助","给此回复点赞","给此回复点踩","喜欢此回复","不喜欢此回复","赞同","不赞同","回答得好","回答得不好","复制回复","复制回答","复制响应","重新生成","Good response","Bad response","Good answer","Bad answer","Like response","Dislike response","Copy response","Copy answer","Regenerate","Read aloud","朗读"));
    var footer=Last(main,actions);
@@ -471,7 +505,7 @@ public class Dragon:Form{
  int quiet;
  bool fromRequest,fromAction;
  bool fromModel;
- string SourceLabel(){return view==ReplyView.Waiting||fromAction?"等你操作":working?(view==ReplyView.Working?"界面工具":"工具钩子"):view==ReplyView.ExplicitThinking?"界面思考":fromRequest?"指定表情":fromModel?"模型选择":!listening?(eventSeen?"自动识别":"等待事件"):view==ReplyView.Thinking?"生成中":view>=0?"已读回复":view==ReplyView.Idle?"等待回复":eventSeen?"自动识别":"等待界面";}
+ string SourceLabel(){return view==ReplyView.Waiting||fromAction?L(19):working?(view==ReplyView.Working?L(20):L(21)):view==ReplyView.ExplicitThinking?L(22):fromRequest?L(23):fromModel?L(24):!listening?(eventSeen?L(25):L(26)):view==ReplyView.Thinking?L(27):view>=0?L(28):view==ReplyView.Idle?L(29):eventSeen?L(25):L(30);}
  void PauseView(){
   if(watched!=IntPtr.Zero){watched=IntPtr.Zero;viewEpoch++;}
   view=ReplyView.Missing;quiet=0;nextScan=DateTime.MinValue;
@@ -526,7 +560,7 @@ public class Dragon:Form{
  else if(state.Length==2)i=0;
  else if(!int.TryParse(state[0],out i)||i<0||i>=9||i==4||DateTime.UtcNow-File.GetLastWriteTimeUtc(statePath)>TimeSpan.FromSeconds(20))i=0;
  if(i!=mood){mood=i;Render();if(popup.Visible)picker.Invalidate();}
- string title="白龙 · "+(view==ReplyView.Waiting?"等你操作":working?(view==ReplyView.Working?"界面工具":"工具钩子"):view==ReplyView.ExplicitThinking?"界面思考":busy?"生成中":manual>=0?"预览":SourceLabel())+" · "+labels[i];
+ string title=L(32)+" · "+(view==ReplyView.Waiting?L(19):working?(view==ReplyView.Working?L(20):L(21)):view==ReplyView.ExplicitThinking?L(22):busy?L(27):manual>=0?L(31):SourceLabel())+" · "+L(i);
  if(tray.Text!=title)tray.Text=title;
  }
  NotifyIcon tray=new NotifyIcon();
@@ -766,7 +800,7 @@ public class Dragon:Form{
  owner=w;scale=Math.Min(w.normal/108f,Math.Min(Screen.PrimaryScreen.WorkingArea.Height/285f,Screen.PrimaryScreen.WorkingArea.Width/394f));
  Size=new Size((int)Math.Ceiling(376*scale),(int)Math.Ceiling(253*scale));
  BackColor=Color.FromArgb(252,251,255);Margin=Padding.Empty;DoubleBuffered=true;TabStop=true;
- AccessibleName="龙娘表情与布局";
+ AccessibleName=L(34);
  }
  public static GraphicsPath Round(RectangleF r,float radius){
  float d=radius*2;var p=new GraphicsPath();
@@ -774,13 +808,13 @@ public class Dragon:Form{
  p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);p.AddArc(r.Left,r.Bottom-d,d,d,90,90);p.CloseFigure();return p;
  }
  static RectangleF BoxAt(int id){
- if(id==10)return new RectangleF(264,11,98,27);
+ if(id==10)return new RectangleF(242,11,120,27);
  if(id>=11)return new RectangleF(50+(id-11)*164,205,124,36);
  return new RectangleF(10+72*(id%5),48+73*(id/5),68,69);
  }
  static void TextAt(Graphics g,string s,RectangleF box,float size,Color c,bool bold){
  using(var b=new SolidBrush(c))
- using(var f=new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel))
+ using(var f=new Font(FaceFont(),size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel))
  using(var fmt=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap})
  g.DrawString(s,f,b,box,fmt);
  }
@@ -794,19 +828,19 @@ public class Dragon:Form{
  g.ScaleTransform(scale,scale);
  using(var p=Round(new RectangleF(.5f,.5f,375,252),15))
  using(var pen=new Pen(Color.FromArgb(211,202,232),1))g.DrawPath(pen,p);
- TextAt(g,"表情",new RectangleF(14,10,38,28),15,ink,true);
+ TextAt(g,L(10),new RectangleF(14,10,44,28),14,ink,true);
  Star(g,61,24,3.5f,Color.FromArgb(169,147,214));
  var pale=Color.FromArgb(239,233,252);
  var auto=BoxAt(10);
  bool on=owner.manual<0;
  Tile(g,auto,on?violet:hot==10?Color.FromArgb(224,214,250):pale,13);
- TextAt(g,!on?"回到自动":owner.SourceLabel(),auto,12,on?Color.White:violet,true);
+ TextAt(g,!on?L(11):owner.SourceLabel(),auto,12,on?Color.White:violet,true);
  for(int i=0;i<10;i++){
  var r=BoxAt(i);
  bool selected=owner.manual<0?i==owner.mood:i==owner.manual;
  if(selected||hot==i)Tile(g,r,selected?Color.FromArgb(231,222,252):pale,11);
  g.DrawImage(owner.faces[i],r.X+14,r.Y+5,40,40);
- TextAt(g,labels[i],new RectangleF(r.X,r.Y+45,68,21),12,selected?violet:ink,selected);
+ TextAt(g,L(i),new RectangleF(r.X,r.Y+45,68,21),lang==2?11:12,selected?violet:ink,selected);
  if(selected){
  using(var b=new SolidBrush(violet))g.FillEllipse(b,r.Right-19,r.Y+32,13,13);
  using(var pen=new Pen(Color.White,1.4f))g.DrawLines(pen,new PointF[]{new PointF(r.Right-16,r.Y+38),new PointF(r.Right-13.5f,r.Y+41),new PointF(r.Right-9,r.Y+36)});
@@ -820,7 +854,7 @@ public class Dragon:Form{
  if(i==11){g.DrawArc(p,x-6,y-6,12,12,-145,300);g.DrawLines(p,new[]{new PointF(x-5,y-8),new PointF(x-5,y-3),new PointF(x,y-3)});}
  else{g.DrawBezier(p,x-7,y,x-4,y-7,x+4,y-7,x+7,y);g.DrawBezier(p,x-7,y,x-4,y+7,x+4,y+7,x+7,y);g.DrawLine(p,x-6,y+6,x+6,y-6);}
  }
- TextAt(g,i==11?"重置布局":"暂时隐藏",new RectangleF(r.X+28,r.Y,68,r.Height),12,ink,false);
+ TextAt(g,i==11?L(12):L(13),new RectangleF(r.X+28,r.Y,92,r.Height),12,ink,false);
  }}
  protected override void OnPaint(PaintEventArgs e){PaintMenu(e.Graphics);}
  int Hit(Point pt){for(int i=0;i<13;i++)if(BoxAt(i).Contains(pt.X/scale,pt.Y/scale))return i;return -1;}
@@ -876,21 +910,42 @@ public class Dragon:Form{
  var trayMenu=new ContextMenuStrip();
  string off=Path.Combine(data,"foreground-off.txt");
  listening=!File.Exists(off);
- var access=new ToolStripMenuItem("识别前台生成状态和最新回复"){Checked=listening,CheckOnClick=true};
+ var access=new ToolStripMenuItem(L(14)){Checked=listening,CheckOnClick=true};
  access.CheckedChanged+=(s,e)=>{
   listening=access.Checked;PauseView();RefreshMood();
   try{Directory.CreateDirectory(data);if(listening){if(File.Exists(off))File.Delete(off);}else File.WriteAllText(off,"off");}catch(IOException){}catch(UnauthorizedAccessException){}
  };
  trayMenu.Items.Add(access);
- var model=new ToolStripMenuItem("让模型选择表情（实验）"){Checked=ModelEnabled(),CheckOnClick=true};
+ var model=new ToolStripMenuItem(L(15)){Checked=ModelEnabled(),CheckOnClick=true};
  model.Click+=(sender,args)=>{
   try{Directory.CreateDirectory(data);if(model.Checked)File.Delete(aiOff);else File.WriteAllText(aiOff,"off");}
   catch(IOException){}catch(UnauthorizedAccessException){}
   model.Checked=ModelEnabled();RefreshMood();
  };
  trayMenu.Items.Add(model);
- trayMenu.Items.Add("隐藏 / 恢复",null,(s,e)=>Toggle());
- trayMenu.Items.Add("退出",null,(s,e)=>Application.Exit());
+ trayMenu.Items.Add(L(16),null,(s,e)=>Toggle());
+ trayMenu.Items.Add(L(17),null,(s,e)=>Application.Exit());
+ var language=new ToolStripMenuItem("Language / 语言 / 言語");
+ var toggle=trayMenu.Items[2];var exitItem=trayMenu.Items[3];
+ trayMenu.Items.Insert(0,language);
+ Action translate=delegate{
+  access.Text=L(14);model.Text=L(15);toggle.Text=L(16);exitItem.Text=L(17);picker.AccessibleName=L(34);
+  for(int i=0;i<language.DropDownItems.Count;i++){
+   var item=(ToolStripMenuItem)language.DropDownItems[i];
+   item.Text=i==0?L(18):nativeNames[i-1];
+   item.Checked=preference==(string)item.Tag;
+  }
+ };
+ foreach(string code in new[]{"auto","zh-CN","zh-TW","en","ja"}){
+  var choice=new ToolStripMenuItem(){Tag=code};
+  choice.Click+=delegate{
+   preference=(string)choice.Tag;lang=Locale(preference=="auto"?System.Globalization.CultureInfo.CurrentUICulture.Name:preference);
+   try{Directory.CreateDirectory(data);File.WriteAllText(Path.Combine(data,"language.cfg"),preference);}catch(IOException){}catch(UnauthorizedAccessException){}
+   translate();picker.Invalidate();RefreshMood();if(Visible)Render();
+  };
+  language.DropDownItems.Add(choice);
+ }
+ translate();
  tray.ContextMenuStrip=trayMenu;
  }
  void OpenPicker(){
@@ -937,10 +992,10 @@ public class Dragon:Form{
  for(int j=-1;j<=1;j++)g.FillEllipse(dot,(92.55f+5.2f*j)*u,127.55f*u,2.9f*u,2.9f*u);
  }
  g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
- using(var f=new Font("Microsoft YaHei UI",12.5f*u,FontStyle.Bold,GraphicsUnit.Pixel))
+ using(var f=new Font(FaceFont(),(lang==2?9.6f:12.5f)*u,FontStyle.Bold,GraphicsUnit.Pixel))
  using(var b=new SolidBrush(Color.FromArgb(76,60,106)))
  using(var fmt=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center})
- g.DrawString(grip!=0&&dragging?percent+"%":labels[mood],f,b,r,fmt);
+ g.DrawString(grip!=0&&dragging?percent+"%":L(mood),f,b,r,fmt);
  }
  return img;
  }
@@ -1088,10 +1143,10 @@ public class Dragon:Form{
  SetScale(saved);
  RestorePosition();
  Cursor=Cursors.Hand;
- BuildMenu();
+ ReadLanguage();BuildMenu();
  feedback.Tick+=(s,e)=>{feedback.Stop();tapped=false;Render();};
  tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)Toggle();};
- tray.Icon=SystemIcons.Information;tray.Text="白龙 · 已启用";tray.Visible=false;
+ tray.Icon=SystemIcons.Information;tray.Text=L(32)+" · "+L(33);tray.Visible=false;
  LoadFaces();
  Disposed+=(sender,args)=>{blink.Dispose();timer.Dispose();feedback.Dispose();foreach(var f in faces)if(f!=null)f.Dispose();foreach(var f in blinkFrames)if(f!=null)f.Dispose();};
  timer.Tick+=Tick;blink.Tick+=BlinkTick;
@@ -1107,7 +1162,7 @@ public class Dragon:Form{
  try{
  if(p.Id==ownPid||p.SessionId!=Process.GetCurrentProcess().SessionId)continue;
  string exe=p.MainModule.FileName;
- if(!Array.Exists(new[]{"1.1.0","1.2.0","1.3.0","1.4.0","1.5.0","1.6.0","1.7.0","1.8.0","1.9.0","1.10.0","1.11.0","1.12.0","1.12.1","1.12.2","1.12.3","1.12.4","1.12.5","1.12.6","1.12.7","1.12.8","1.12.9","1.12.10"},v=>string.Equals(exe,Path.Combine(parent,v,"Dragon.exe"),StringComparison.OrdinalIgnoreCase)))continue;
+ if(!Array.Exists(new[]{"1.1.0","1.2.0","1.3.0","1.4.0","1.5.0","1.6.0","1.7.0","1.8.0","1.9.0","1.10.0","1.11.0","1.12.0","1.12.1","1.12.2","1.12.3","1.12.4","1.12.5","1.12.6","1.12.7","1.12.8","1.12.9","1.12.10","1.12.11"},v=>string.Equals(exe,Path.Combine(parent,v,"Dragon.exe"),StringComparison.OrdinalIgnoreCase)))continue;
  foreach(ProcessThread t in p.Threads)EnumThreadWindows(t.Id,(hwnd,arg)=>{
  var cls=new System.Text.StringBuilder(256);GetClassName(hwnd,cls,256);
  int pid;GetWindowThreadProcessId(hwnd,out pid);
@@ -1188,6 +1243,14 @@ public class Dragon:Form{
  using(var img=new Bitmap(w.picker.Width,w.picker.Height)){
  using(var gfx=Graphics.FromImage(img))w.picker.PaintMenu(gfx);
  img.Save("menu.png",ImageFormat.Png);}
+ var selector=(ToolStripMenuItem)w.tray.ContextMenuStrip.Items[0];
+ for(int k=0;k<4;k++){
+  selector.DropDownItems[k+1].PerformClick();ReadLanguage();
+  if(lang!=k||strings[k].Length!=35)return 130;
+  using(var preview=new Bitmap(w.picker.Width,w.picker.Height)){using(var g=Graphics.FromImage(preview))w.picker.PaintMenu(g);preview.Save("lang"+k+".png",ImageFormat.Png);}
+ }
+ selector.DropDownItems[0].PerformClick();
+ if(RequestedFace("Look happy")!=5||RequestedFace("請顯示關懷")!=2||RequestedFace("笑って")!=5||Mood("Thank you")!=5)return 131;
  var box=w.ButtonBox();var button=new MouseEventArgs(MouseButtons.Left,1,w.pad+(int)(box.X+box.Width/2),w.pad+(int)(box.Y+box.Height/2),0);
  w.OnMouseDown(button);w.OnMouseUp(button);Application.DoEvents();
  if(!w.popup.Visible||w.pressed||w.picker.Size!=w.popup.Size)return 38;

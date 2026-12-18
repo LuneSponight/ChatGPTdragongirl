@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dragon-avatar",
-  "version": "1.12.11",
-  "description": "Windows 对话头像，使用本地钩子及 Windows 辅助功能识别前台 ChatGPT 的生成状态和最新可见回复。",
+  "version": "1.13.0",
+  "description": "A free, multilingual dragon girl avatar for ChatGPT and Codex on Windows. She blinks and changes expressions as you chat or run tools.",
   "author": {
     "name": "Dragon Avatar"
   },
@@ -10,8 +10,8 @@
     "com.openai": {
       "hooks": "./hooks/hooks.json",
       "interface": {
-        "displayName": "白龙 · 对话头像",
-        "shortDescription": "跟随 Codex 窗口的眨眼龙娘",
+        "displayName": "White Dragon · 白龙",
+        "shortDescription": "Multilingual dragon avatar for Codex · 多语言龙娘头像",
         "category": "Productivity"
       }
     }
