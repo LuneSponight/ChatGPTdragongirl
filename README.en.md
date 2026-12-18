@@ -10,6 +10,8 @@ A free, multilingual dragon girl avatar for ChatGPT and Codex on Windows. She bl
 
 Right-click the Windows tray icon and choose **Language / 语言 / 言語**. The avatar follows your system language by default and falls back to English. Your choice is saved locally and only changes the avatar interface.
 
+![Expression menu in English](docs/images/menu-en.png)
+
 ## How it works
 
 | When | Expression |
