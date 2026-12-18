@@ -1,32 +1,14 @@
 # ChatGPTdragongirl · 龙娘桌宠
 
-A free, multilingual dragon girl avatar for ChatGPT and Codex on Windows. She blinks and changes expressions as you chat or run tools.
+**简体中文** · [繁體中文](README.zh-TW.md) · [English](README.en.md) · [日本語](README.ja.md)
 
-**v1.13.0** · English · 简体中文 · 繁體中文 · 日本語
+白龙是 ChatGPT 和 Codex 的免费悬浮头像。她会眨眼，也会随着对话和工具调用切换表情。
 
-![龙娘十种表情](DragonFaces.png)
+**v1.13.0** · Windows 10/11 x64 · .NET Framework 4.8
 
-## Language / 语言 / 語言 / 言語
+![白龙的十种表情](DragonFaces.png)
 
-The avatar follows your Windows display language and falls back to English. Right-click its system tray icon and choose **Language / 语言 / 言語**. Your selection is saved locally. This setting controls the avatar UI, not the language of ChatGPT replies.
-
-- 简体中文：右键单击系统托盘中的龙娘图标，选择「语言」。试试「做出开心的表情」。
-- 繁體中文：在系統匣的白龍圖示上按右鍵，選擇「语言」。試試「請顯示關懷」。
-- English: Right-click the tray icon and choose **Language**. Try “Look happy”.
-- 日本語：通知領域の白竜アイコンを右クリックし、「言語」を選びます。「笑って」と送ってみてください。
-
-## Quick start
-
-Requires Windows 10/11 x64, .NET Framework 4.8 and a Codex CLI with local plugin support. Review the source, unsigned executable and hooks before installation.
-
-~~~powershell
-git clone https://github.com/LuneSponight/ChatGPTdragongirl.git
-cd ChatGPTdragongirl
-codex plugin marketplace add .
-codex plugin add dragon-avatar@dragon-local
-~~~
-
-Enable **White Dragon** in Codex, review the hooks in Settings, then start a local session. Drag to move, hover and drag a corner to resize, or click the dots to preview expressions. The avatar hides when you switch apps. Foreground detection reads visible status and reply text locally via Windows UI Automation. Disable it in the tray menu if you prefer hook events alone. Expression matching depends on the client and language. The local rules have wider coverage in Simplified Chinese.
+右键单击 Windows 系统托盘中的白龙图标，选择 **Language / 语言 / 言語** 切换插件界面语言。默认跟随系统，未支持的语言回退到英语。选择会保存在本机，不影响 ChatGPT 的回复语言。
 
 ## 功能
 
